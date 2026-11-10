@@ -1,0 +1,49 @@
+schema: spec-driven
+
+# Project context (optional)
+# This is shown to AI when creating artifacts.
+context: |
+  Project: Mountain Wars — online multiplayer strategy game (Risk-like, fog-of-war, hex grid).
+  Tech stack: Python 3.12+, FastAPI (REST/OpenAPI), PostgreSQL, Prometheus/Grafana.
+  Deployment: self-hosted on a FreeBSD server (Postgres and Neo4j already installed).
+  Game model: server-authoritative; bots are API clients in any language; 30-second turns;
+  per-troop actions (look/move/defend/retreat); server rolls all dice, clients submit
+  index-based dice assignments only (values never accepted from clients); determinism
+  (seeded RNG, integer math) is the keystone for property tests and golden-master replay.
+  Scale: maps up to 1M+ hexes — server must never hold the whole map in memory; use
+  windowed coordinate queries, indexed (q, r) lookups, and transactional owned-hex counters.
+  Multi-match isolation from day one: match_id (UUID) scopes API paths, credentials,
+  rate limits, DB rows/indexes, metrics labels, and per-match RNG seed chains; the
+  server runs as an always-on FreeBSD service with CLI/POST /matches creation and
+  lobby-only joining (roster freezes at first turn).
+  Observability: correlated structured logs, SLOs with burn-rate alerts, match
+  replay export (doubles as golden masters), publicly readable per-bot stats
+  (per-match and aggregate) for a bot-author self-improvement loop.
+  North star: robust, secure, reliable, quick.
+  Testing: staged — unit/contract(Schemathesis)/integration in change 1; property(Hypothesis),
+  mutation gate (mutmut >= 80%), e2e bot tournaments, drift detection (OpenAPI diff +
+  golden-master replay) in change 2.
+  Conventions: kebab-case change names; specs use ADDED Requirements with SHALL statements
+  and WHEN/THEN scenarios; capability paths under specs/ mirror domain boundaries.
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always include a "Non-goals" section
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

@@ -1,0 +1,104 @@
+## 1. Project scaffolding
+
+- [ ] 1.1 Create Python project skeleton (pyproject.toml, FastAPI app, config module, structured logging) and verify the app starts and a smoke test passes via `pytest`
+- [ ] 1.2 Set up CI pipeline (lint, type check, test) and verify it runs on commit
+
+## 2. World generator
+
+- [ ] 2.1 Implement hex grid model with axial coordinates and coordinate-computable adjacency; verify unit tests cover the six neighbor offsets and grid bounds filtering
+- [ ] 2.2 Implement seeded terrain generation with configurable water ratio (default ~25%); verify a determinism test shows identical output for the same seed and parameters
+- [ ] 2.3 Implement capital placement on land with configurable min 25% / max 75% of map radius separation; verify unit tests reject placements that violate either bound
+- [ ] 2.4 Implement ford placement (single crossable water hex adjacent to land on opposite sides); verify unit tests check ford width and opposite-side land adjacency
+- [ ] 2.5 Implement reachability validation via land + ford hexes; verify a test rejects a world with an isolated capital and reports the unreachable capitals
+- [ ] 2.6 Implement JSON world definition output with both a standalone CLI and an in-server code path; verify the CLI writes a definition file the server can load
+
+## 3. Persistence layer
+
+- [ ] 3.1 Create the PostgreSQL schema (worlds, matches, hexes, troops with stable match-scoped troop_id, pending actions/intents, turn deltas, entrenchment tenure per (hex, controlling player)) with idempotent migration scripts; verify migrations run cleanly twice in a row
+- [ ] 3.2 Implement bulk loading of world definitions at match start and initialize match state: bind joined players to slots/capitals in deterministic roster/slot order, place 3 troops per joined player at their bound capital with capital-only ownership/counters, revert unfilled-slot capitals to non-capital unowned hexes retaining underlying terrain, and initialize control tenure (including initial placement as turn 1 control); verify initial state matches the spec for full and partial rosters
+- [ ] 3.3 Implement windowed coordinate queries backed by a composite (q, r) index; verify a bounding-box query on a 1M-hex map returns only window hexes and does not load the full map into memory
+- [ ] 3.4 Implement transactional per-player owned-hex counters updated on every ownership change; verify a concurrency test keeps counters consistent under simultaneous updates
+- [ ] 3.5 Implement per-turn state delta persistence including entrenchment tenure updates/resets on control changes; verify a match resumes from the last persisted turn after a simulated server restart with no loss of ownership, troops (including troop_ids), tenure, or turn number
+
+## 4. Turn engine
+
+- [ ] 4.1 Implement turn lifecycle with configurable window (default 30s), deadline resolution, and early resolution when all players pass, following the pipeline: Window → resolve intents (simultaneous from start-of-turn) → income → win check/advance; verify integration tests cover deadline and early-resolution paths
+- [ ] 4.2 Implement action intake enforcing one action per troop per turn (by troop_id) plus per-bot rate limiting and a per-turn action cap; verify tests reject a troop's second action and excess-rate submissions
+- [ ] 4.3 Implement action/intent validation against start-of-turn state for move (adjacent land/ford; enemy target declares attack; friendly target is valid merge), defend, retreat (adjacent friendly hex only), and look; verify invalid targets are rejected with invalid-action errors and intents invalidated at resolution fall back to hold-position
+- [ ] 4.4 Implement per-turn seeded RNG and post-turn seed disclosure; verify a test reproduces every die of a resolved turn from the disclosed seed
+- [ ] 4.5 Implement the pass action and inactive-player defaults (hold position, repel unassigned attacks); verify early resolution and AFK behavior with tests
+- [ ] 4.6 Ensure income-spawned troops are created only in the income step and are not actionable until the next turn; verify spawned troops cannot act in the turn they are awarded
+
+## 5. Combat resolver
+
+- [ ] 5.1 Implement attack unit formation pooling all troops entering a target hex per (target hex, attacker); verify a 5-troop pooled attack rolls 5 attack dice
+- [ ] 5.2 Implement server-side dice rolling (one attack die per attacking troop, one defense die per defending troop); verify unit tests cover roll counts on both sides
+- [ ] 5.3 Implement GET /attacks/{id}/dice returning own and opposing dice keyed by index; verify an API test matches the spec's dice-state scenario
+- [ ] 5.4 Implement PUT /attacks/{id}/assignment with injective index-pair validation; verify tests reject assignments containing die values and non-injective pairings
+- [ ] 5.5 Implement pair resolution (higher number wins, ties go to defender, unpaired dice unused) applying entrenchment defense modifier (+1 to defense die result, capped at 6) when applicable; verify unit tests cover a tie, a win, a loss, and entrenched vs non-entrenched comparisons
+- [ ] 5.6 Implement occupied-hex attack outcomes (all defenders eliminated → attacker occupies with survivors; otherwise survivors return to origin); verify both paths with tests
+- [ ] 5.7 Implement contested entry resolution as pairwise sequential with cumulative losses in deterministic slot order (pairs `(s1,s2),(s1,s3),(s2,s3),...`, per-pair dice/assignments, losses applied immediately, out at 0); verify 2-way, 3-way mutual repel, and sole-survivor-occupies paths with tests
+- [ ] 5.8 Implement multiple attackers into the same occupied hex as sequential sub-resolutions in deterministic slot order, defending with troops present at each sub-resolution and resolving subsequent attackers against the resulting state; verify tests cover defender-eliminated-mid-sequence and multi-attacker outcomes
+- [ ] 5.9 Implement timeout repel (unassigned attacks return troops to origin); verify a test repels an attack with no assignment at deadline
+- [ ] 5.10 Implement entrenchment tenure tracking per (hex, controlling player): control starts at gain/occupy turn T (incl. initial placement turn 1), entrenched at T+4 while continuous, applies to all defending troops in hex (defense-only, +1 capped at 6), reinforcements assume bonus, reset on loss of control; verify tenure, reset, and reinforcement scenarios with tests
+
+## 6. Economy and game modes
+
+- [ ] 6.1 Implement territory income in the pipeline's income step (1 troop per 3 occupied hexes, configurable, after intent resolution/ownership updates), capital spawning, and enemy-capital suspension; verify tests cover a 7-hex player receiving 2 troops (actionable next turn), a player with a captured capital receiving zero, and spawned troops not acting in the award turn
+- [ ] 6.2 Implement Sudden Death and Domination win conditions plus elimination (no troops and no hexes); verify tests end a match on capital capture and on last-player-standing
+- [ ] 6.3 Implement the draw condition for mutual annihilation and verify a simultaneous wipe ends the match with no winner
+
+## 7. Fog of war
+
+- [ ] 7.1 Implement adjacency visibility with forget-on-loss; verify a test shows a hex disappearing from state once no friendly troop is adjacent
+- [ ] 7.2 Implement sliced state responses (own troops + visible hexes only, unseen hexes reported unknown); verify an API test shows enemy positions outside visibility are absent
+- [ ] 7.3 Implement look-based scouting (distance-2 visibility for the remainder of the turn); verify scout vision reverts to the adjacency rule at turn end
+
+## 8. API
+
+- [ ] 8.1 Implement the OpenAPI-documented REST endpoints: POST /matches, POST /matches/{match_id}/join, POST /matches/{match_id}/start, GET /matches, GET /matches/{match_id}, GET /matches/{match_id}/state, POST /matches/{match_id}/turn/actions, GET /matches/{match_id}/attacks, GET /matches/{match_id}/attacks/{attack_id}/dice, PUT /matches/{match_id}/attacks/{attack_id}/assignment, GET /matches/{match_id}/map/window; verify Schemathesis contract tests pass against the published OpenAPI document
+- [ ] 8.2 Implement per-bot authentication and authorization (per-match credentials, troop ownership by troop_id); verify a test rejects a player-A bot acting on a player-B troop and rejects cross-match credentials
+- [ ] 8.3 Implement bot registration (persistent bot_id and secret) and per-match credential issuance bound to (bot, match, slot); verify the same bot_id is reported across matches with distinct per-match credentials
+- [ ] 8.4 Implement POST /matches/{match_id}/join (LOBBY only, available slot, bind bot_id and return per-match credentials), POST /matches/{match_id}/start (creator-only, minimum 2 players), and lobby expiry to CANCELLED (default 24h); verify join/start rejections and expiry of stale lobbies
+- [ ] 8.5 Verify attack units form from move actions with server-assigned attack_ids, including contested entries into empty hexes and multi-attacker sequencing cases as specified
+
+## 9. War-room viewer
+
+- [ ] 9.1 Implement the web viewer (canvas or SVG hex map) polling GET /map/window after each turn; verify a manual check shows ownership and troop updates within one turn of resolution
+- [ ] 9.2 Implement viewport culling and zoom-level aggregation; verify a test renders a 1M-hex map zoomed out as aggregated regions while fetching only the visible window
+
+## 10. Reference bot
+
+- [ ] 10.1 Implement a reference Python bot that fetches state, declares actions, fetches dice-state, and submits assignments within the window; verify an e2e test plays a full match to completion against a second bot
+
+## 11. Observability
+
+- [ ] 11.1 Implement Prometheus metrics (turn duration, action rate, errors, timeout/repel counts) and expose the metrics endpoint; verify a metrics test records a resolved turn
+- [ ] 11.2 Implement structured logging and alert rules (turn-resolution failures, downtime); verify an alert test fires on a simulated resolution failure
+- [ ] 11.3 Implement correlated structured logs (request_id on every line; match_id and turn on game lines) and verify all log lines for a failing turn share correlation IDs
+- [ ] 11.4 Implement SLO metrics (resolution punctuality within 5s of deadline, API p99 under 500ms, uptime) with multi-window burn-rate alerts and verify an alert fires on a simulated burn-rate breach
+- [ ] 11.5 Implement GET /matches/{match_id}/replay (initial seed, world definition reference, per-turn actions, dice results, winner) and verify a replay reconstructs the match deterministically
+- [ ] 11.6 Implement GET /matches/{match_id}/bots/{bot_id}/stats (actions per turn, time-to-submit percentiles, timeout count, combat outcomes, result) and verify stats for both an active and a finished match
+- [ ] 11.7 Implement GET /bots/{bot_id}/stats (matches played, win rate, per-match performance trends) and verify the aggregate view supports comparing bot versions
+
+## 12. Change-1 test battery
+
+- [ ] 12.1 Run the full unit test suite via `pytest` and verify all tests pass
+- [ ] 12.2 Run Schemathesis contract tests against the OpenAPI document and verify no contract violations
+- [ ] 12.3 Run integration tests covering a full turn cycle (declare → fetch dice → assign → resolve → next turn) and verify state transitions match the specs
+
+## 13. Deployment
+
+- [ ] 13.1 Register the service as a FreeBSD rc.d service with auto-restart; verify the service comes back up after being killed
+- [ ] 13.2 Set up automated Postgres backups, dynamic DNS, and firewall/SSH hardening; verify a backup restore succeeds
+- [ ] 13.3 Configure uptime alerting; verify an alert fires when the service is stopped
+
+## 14. Multi-match isolation and match lifecycle
+
+- [ ] 14.1 Implement match lifecycle (LOBBY / ACTIVE / FINISHED / CANCELLED) with explicit join flow and roster freeze at the first turn; verify tests reject join attempts after activation or when full/not in LOBBY
+- [ ] 14.2 Implement match creation via CLI and POST /matches (world definition or seed plus generator parameters, player_count slot capacity 2-4, mode, turn length), including initial state on start (3 troops per joined player at bound capital, capital-only ownership, unfilled-slot capitals reverted); verify a created/started match (full or partial roster >=2) runs with the specified parameters and correct effective initial state
+- [ ] 14.3 Namespace all API paths under /matches/{match_id} and issue per-match credentials; verify a credential from match A cannot act in match B
+- [ ] 14.4 Add match_id to all persistence tables with composite indexes and match-filtered queries; verify two concurrent matches cannot observe each other's state
+- [ ] 14.5 Label metrics and rate-limit keys by match_id; verify per-match isolation in metrics and rate limiting
+- [ ] 14.6 Add match listing (GET /matches with state and roster) and verify open lobbies are discoverable
+- [ ] 14.7 Run two concurrent matches end-to-end and verify both resolve turns independently with no cross-match interference
