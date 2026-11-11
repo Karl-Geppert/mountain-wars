@@ -64,7 +64,7 @@ Greenfield game server (see proposal.md — Why). The design must satisfy the no
 
 **20. Match lifecycle with manual start.** Matches are created in LOBBY, start only when the creator starts them with a roster of at least 2 players, and expire to CANCELLED after a configurable lobby timeout (default 24h). Inactive players hold position and their unassigned attacks are repelled, so an AFK bot never stalls or crashes a match. Mutual annihilation in a single turn ends in a draw.
 
-**21. Initial match state.** On entering ACTIVE, each player starts with 3 troops stacked on their own capital and owns only their capital hex (owned-hex counters/persistence initialized accordingly). (Starting stack size remains a configurable parameter in code/config defaults, fixed to 3 for v1 spec.)
+**21. Initial match state.** On entering ACTIVE, each joined player starts with `starting_troops_per_player` troops stacked on their bound capital and owns only that capital hex (owned-hex counters/persistence initialized accordingly). Configurable at match creation: **default 3, minimum 3, maximum `max(3, min(floor(total_in_bounds_hexes / 1000), 500))`** (`total_in_bounds_hexes = 3R(R+1)+1`). All placed at capital.
 
 **22. Individual troop identity.** Troops are distinct entities with stable, match-scoped unique `troop_id`s for their lifetime. State and action payloads address troops by `troop_id`, enabling unambiguous per-troop actions and tracking.
 

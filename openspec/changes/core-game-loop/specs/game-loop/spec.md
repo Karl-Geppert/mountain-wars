@@ -5,15 +5,19 @@ Drives the turn lifecycle that all players and bots interact with.
 ## ADDED Requirements
 
 ### Requirement: Initial match state
-When a match enters ACTIVE, each joined player (bound to a slot/capital in deterministic roster/slot order) SHALL start with 3 troops stacked on their bound capital hex, and SHALL initially own only that capital hex. The effective player count is the joined roster size at start. For any unfilled slot, its designated capital SHALL revert at start to a normal, non-capital hex retaining its underlying terrain: unowned, with no initial troops and no capital status. Initial troop placement, ownership, and reversions SHALL be reflected in persisted state, owned-hex counters, and the first turn's visible state.
+When a match enters ACTIVE, each joined player (bound to a slot/capital in deterministic roster/slot order) SHALL start with **`starting_troops_per_player`** troops stacked on their bound capital hex (match parameter; **default 3**, **minimum 3**, **maximum `max(3, min(floor(total_in_bounds_hexes / 1000), 500))`** where `total_in_bounds_hexes = 3R(R+1)+1`), and SHALL initially own only that capital hex. The effective player count is the joined roster size at start. For any unfilled slot, its designated capital SHALL revert at start to a normal, non-capital hex retaining its underlying terrain: unowned, with no initial troops and no capital status. Initial troop placement, ownership, and reversions SHALL be reflected in persisted state, owned-hex counters, and the first turn's visible state.
 
 #### Scenario: Match begins at capitals (full roster)
 - **WHEN** the first turn begins with all slots filled
-- **THEN** every joined player has exactly 3 troops on their own capital, owns only that capital hex, and no other starting troops or territory exist
+- **THEN** every joined player has exactly `starting_troops_per_player` troops on their own capital, owns only that capital hex, and no other starting troops or territory exist
 
 #### Scenario: Partial roster start reverts unfilled capitals
 - **WHEN** the creator starts a match with at least 2 joined players but fewer than player_count
-- **THEN** each joined player is bound in deterministic roster/slot order to a designated capital and starts with 3 troops owning only that capital, and each unfilled slot's designated capital becomes a non-capital unowned hex retaining its underlying terrain with no troops or capital status
+- **THEN** each joined player is bound in deterministic roster/slot order to a designated capital and starts with `starting_troops_per_player` troops owning only that capital, and each unfilled slot's designated capital becomes a non-capital unowned hex retaining its underlying terrain with no troops or capital status
+
+#### Scenario: Starting troops bounds
+- **WHEN** a match is created with `starting_troops_per_player` outside the allowed range for its map
+- **THEN** the server rejects the creation with a `bad_request` error
 
 ### Requirement: Timed single-window turns
 Each turn SHALL run within a single configurable time window (default 30 seconds) during which a player may declare actions, fetch dice-state, and submit dice assignments.

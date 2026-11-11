@@ -83,6 +83,7 @@ paths:
                   player_count: 2
                   mode: domination
                   turn_length_seconds: 30
+                  starting_troops_per_player: 3
       responses:
         '201':
           description: Match created
@@ -97,6 +98,7 @@ paths:
                     state: LOBBY
                     mode: domination
                     turn_length_seconds: 30
+                    starting_troops_per_player: 3
                     player_count: 2
                     roster:
                       - { slot: 1, bot_id: bot_7f3a, player_id: p_1, role: creator }
@@ -142,6 +144,7 @@ paths:
                         state: LOBBY
                         mode: domination
                         turn_length_seconds: 30
+                        starting_troops_per_player: 3
                         player_count: 2
                         roster:
                           - { slot: 1, bot_id: bot_7f3a, player_id: p_1, role: creator }
@@ -170,7 +173,9 @@ paths:
                     state: ACTIVE
                     mode: domination
                     turn_length_seconds: 30
+                    starting_troops_per_player: 3
                     player_count: 2
+                    effective_player_count: 2
                     roster:
                       - { slot: 1, bot_id: bot_7f3a, player_id: p_1, role: creator }
                       - { slot: 2, bot_id: bot_c912, player_id: p_2, role: player }
@@ -1013,6 +1018,11 @@ components:
           type: integer
           minimum: 1
           default: 30
+        starting_troops_per_player:
+          type: integer
+          minimum: 3
+          default: 3
+          description: "Initial troops per joined player, all placed at their bound capital. Max = max(3, min(floor(total_in_bounds_hexes / 1000), 500)) where total_in_bounds_hexes = 3R(R+1)+1."
       additionalProperties: false
 
     Credentials:
@@ -1054,6 +1064,9 @@ components:
         state: { $ref: '#/components/schemas/MatchState' }
         mode: { $ref: '#/components/schemas/GameMode' }
         turn_length_seconds: { type: integer }
+        starting_troops_per_player:
+          type: integer
+          description: "Initial troops per joined player at match start (default 3)."
         player_count:
           type: integer
           description: "Slot/capital capacity (v1: 2-4)."

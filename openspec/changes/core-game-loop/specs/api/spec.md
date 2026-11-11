@@ -92,8 +92,8 @@ The server SHALL expose POST /matches to create a match, POST /matches/{match_id
 - **THEN** the response includes each match's state (LOBBY, ACTIVE, FINISHED, CANCELLED), roster, player_count (slot capacity), and available slots so open lobbies can be found
 
 #### Scenario: Create a match
-- **WHEN** a client posts a match creation request with a world definition or seed, player count, mode, and turn length
-- **THEN** the server creates the match in LOBBY with player_count slots (capacity, 2-4), assigns the creator to a player slot, and returns its match_id and the creator's per-match credentials
+- **WHEN** a client posts a match creation request with a world definition or seed, player count, mode, turn length, and optional starting_troops_per_player
+- **THEN** the server creates the match in LOBBY with player_count slots (capacity, 2-4), validates starting_troops_per_player (default 3, min 3, max max(3, min(floor(total_in_bounds_hexes/1000), 500))), assigns the creator to a player slot, and returns its match_id, parameters, and the creator's per-match credentials
 
 #### Scenario: Join a lobby
 - **WHEN** a registered bot (presenting its bot identity/secret) joins a match that is in LOBBY and has an available slot
