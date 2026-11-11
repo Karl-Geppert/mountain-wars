@@ -22,7 +22,7 @@
 
 ## 4. Turn engine
 
-- [ ] 4.1 Implement turn lifecycle with configurable window (default 30s), deadline resolution, and early resolution when all players pass, following the pipeline: Window → resolve intents (simultaneous from start-of-turn) → income → win check/advance; verify integration tests cover deadline and early-resolution paths
+- [ ] 4.1 Implement turn lifecycle with configurable window (default 30s), deadline resolution, and early resolution when all players pass, following the pipeline: Window → resolve intents (simultaneous from start-of-turn) → income → win check/advance; verify integration tests cover deadline and early-resolution paths (M3: minimal start/turn-1 deadline scaffolding in place)
 - [ ] 4.2 Implement action intake enforcing one action per troop per turn (by troop_id) plus per-bot rate limiting and a per-turn action cap (troops controlled); apply v1 default rate limit 10 req/s sustained, burst 20 per match credential for bot turn-interaction endpoints; verify tests reject a troop's second action and excess-rate submissions (`429 rate_limit`)
 - [ ] 4.3 Implement action/intent validation against start-of-turn state for move (adjacent land/ford; enemy target declares attack; friendly target is valid merge), defend, retreat (adjacent friendly-occupied hex only, including at resolution), and look; classify move/merge/attack by start-of-turn destination; verify invalid targets rejected with invalid-action errors, intents invalidated at resolution hold position, friendly converging merges succeed, and head-on swaps resolve successfully
 - [ ] 4.4 Implement per-turn seeded RNG and post-turn seed disclosure; verify a test reproduces every die of a resolved turn from the disclosed seed
@@ -58,8 +58,8 @@
 
 - [ ] 8.1 Implement the OpenAPI-documented REST endpoints: POST /matches, POST /matches/{match_id}/join, POST /matches/{match_id}/start, GET /matches, GET /matches/{match_id}, GET /matches/{match_id}/state, POST /matches/{match_id}/turn/actions, GET /matches/{match_id}/attacks, GET /matches/{match_id}/attacks/{attack_id}/dice, PUT /matches/{match_id}/attacks/{attack_id}/assignment, GET /matches/{match_id}/map/window, GET/POST /matches/{match_id}/spectator-token, GET /matches/{match_id}/replay, GET /matches/{match_id}/bots/{bot_id}/stats, GET /bots/{bot_id}/stats; verify Schemathesis contract tests pass against the published OpenAPI document (including `capital_player_id`, domination mode, bounds/window clipping, entrenchment fields)
 - [ ] 8.2 Implement per-bot authentication and authorization (per-match credentials, troop ownership by troop_id); verify a test rejects a player-A bot acting on a player-B troop and rejects cross-match credentials
-- [ ] 8.3 Implement bot registration (persistent bot_id and secret) and per-match credential issuance bound to (bot, match, slot); verify the same bot_id is reported across matches with distinct per-match credentials
-- [ ] 8.4 Implement POST /matches/{match_id}/join (LOBBY only, available slot, bind bot_id and return per-match credentials), POST /matches/{match_id}/start (creator-only, minimum 2 players), and lobby expiry to CANCELLED (default 24h); verify join/start rejections and expiry of stale lobbies
+- [x] 8.3 Implement bot registration (persistent bot_id and secret) and per-match credential issuance bound to (bot, match, slot); verify the same bot_id is reported across matches with distinct per-match credentials
+- [x] 8.4 Implement POST /matches/{match_id}/join (LOBBY only, available slot, bind bot_id and return per-match credentials), POST /matches/{match_id}/start (creator-only, minimum 2 players), and lobby expiry to CANCELLED (default 24h); verify join/start rejections and expiry of stale lobbies
 - [ ] 8.5 Verify attack units form from move actions with server-assigned attack_ids, including contested entries into empty hexes and multi-attacker sequencing cases as specified
 
 ## 9. War-room viewer
@@ -97,10 +97,10 @@
 
 ## 14. Multi-match isolation and match lifecycle
 
-- [ ] 14.1 Implement match lifecycle (LOBBY / ACTIVE / FINISHED / CANCELLED) with explicit join flow and roster freeze at the first turn; verify tests reject join attempts after activation or when full/not in LOBBY
-- [ ] 14.2 Implement match creation via CLI and POST /matches (world definition or seed plus generator parameters, player_count slot capacity 2-4, mode, turn length, starting_troops_per_player default 3 within bounds), including initial state on start (`starting_troops_per_player` per joined player at bound capital, capital-only ownership, unfilled-slot capitals reverted); verify a created/started match (full or partial roster >=2) runs with the specified parameters and correct effective initial state
-- [ ] 14.3 Namespace all API paths under /matches/{match_id} and issue per-match credentials; verify a credential from match A cannot act in match B
+- [x] 14.1 Implement match lifecycle (LOBBY / ACTIVE / FINISHED / CANCELLED) with explicit join flow and roster freeze at the first turn; verify tests reject join attempts after activation or when full/not in LOBBY
+- [x] 14.2 Implement match creation via CLI and POST /matches (world definition or seed plus generator parameters, player_count slot capacity 2-4, mode, turn length, starting_troops_per_player default 3 within bounds), including initial state on start (`starting_troops_per_player` per joined player at bound capital, capital-only ownership, unfilled-slot capitals reverted); verify a created/started match (full or partial roster >=2) runs with the specified parameters and correct effective initial state
+- [x] 14.3 Namespace all API paths under /matches/{match_id} and issue per-match credentials; verify a credential from match A cannot act in match B
 - [ ] 14.4 Add match_id to all persistence tables with composite indexes and match-filtered queries; verify two concurrent matches cannot observe each other's state
 - [ ] 14.5 Label metrics and rate-limit keys by match_id; verify per-match isolation in metrics and rate limiting
-- [ ] 14.6 Add match listing (GET /matches with state and roster) and verify open lobbies are discoverable
+- [x] 14.6 Add match listing (GET /matches with state and roster) and verify open lobbies are discoverable
 - [ ] 14.7 Run two concurrent matches end-to-end and verify both resolve turns independently with no cross-match interference

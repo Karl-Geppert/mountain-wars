@@ -7,8 +7,12 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from mountain_wars.api.bots import router as bots_router
+from mountain_wars.api.errors import service_error_handler
+from mountain_wars.api.matches import router as matches_router
 from mountain_wars.config import Settings, get_settings
 from mountain_wars.logging import configure_logging, get_logger
+from mountain_wars.services.matches import ServiceError
 
 
 @asynccontextmanager
@@ -35,11 +39,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = resolved_settings
+    app.add_exception_handler(ServiceError, service_error_handler)
 
     @app.get("/health", tags=["health"])
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    app.include_router(bots_router)
+    app.include_router(matches_router)
     return app
 
 

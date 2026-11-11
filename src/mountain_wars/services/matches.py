@@ -1,0 +1,508 @@
+"""Match and bot services (M3 walking skeleton)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+from psycopg.rows import dict_row
+
+from mountain_wars.db.persistence import bulk_load_world_definition, initialize_match_state
+from mountain_wars.services.ids import (
+    new_bot_id,
+    new_bot_secret,
+    new_match_id,
+    new_match_token,
+    player_id_for_slot,
+)
+from mountain_wars.world.coords import AxialCoord, in_bounds, in_bounds_neighbors
+from mountain_wars.world.definition import loads_definition
+from mountain_wars.world.generator import generate_world
+from mountain_wars.world.model import WorldDefinition
+
+
+class ServiceError(Exception):
+    def __init__(self, status_code: int, code: str, message: str, details: dict | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        self.details = details or {}
+
+
+@dataclass
+class AuthContext:
+    match_id: UUID
+    bot_id: str
+    player_id: str
+    slot: int
+    role: str
+    match_token: str
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def register_bot(conn: psycopg.Connection, name: str | None = None) -> dict[str, Any]:
+    bot_id = new_bot_id()
+    secret = new_bot_secret()
+    with conn.transaction():
+        conn.execute(
+            "INSERT INTO bots (bot_id, secret, name) VALUES (%s, %s, %s)",
+            (bot_id, secret, name),
+        )
+    return {"bot_id": bot_id, "secret": secret}
+
+
+def authenticate_bot(conn: psycopg.Connection, bot_id: str, secret: str) -> dict[str, Any]:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT bot_id, secret FROM bots WHERE bot_id = %s", (bot_id,))
+        row = cur.fetchone()
+    if not row or row["secret"] != secret:
+        raise ServiceError(401, "unauthorized", "Invalid bot credentials")
+    return dict(row)
+
+
+def _resolve_world_definition(world_spec: dict[str, Any], player_count: int) -> WorldDefinition:
+    if "definition" in world_spec and world_spec["definition"] is not None:
+        definition = world_spec["definition"]
+        if isinstance(definition, str):
+            world = loads_definition(definition)
+        else:
+            world = WorldDefinition.from_dict(definition)
+        return world
+    if "seed" in world_spec and "generator" in world_spec:
+        gen = world_spec.get("generator") or {}
+        raw_radius = gen.get("size", gen.get("radius"))
+        if raw_radius is None:
+            raise ServiceError(400, "bad_request", "generator.size (radius) is required")
+        radius = int(raw_radius)
+        water_ratio = float(gen.get("water_ratio", 0.25))
+        seed = int(world_spec["seed"])
+        return generate_world(
+            seed=seed,
+            radius=radius,
+            player_count=player_count,
+            water_ratio=water_ratio,
+        )
+    if "definition_ref" in world_spec:
+        # Minimal: treat ref as inline-loadable path/content not implemented; require definition.
+        raise ServiceError(400, "bad_request", "definition_ref not supported in M3")
+    raise ServiceError(400, "bad_request", "Invalid world specification")
+
+
+def _starting_troops_max(radius: int) -> int:
+    total = 3 * radius * (radius + 1) + 1
+    return max(3, min(total // 1000, 500))
+
+
+def create_match(
+    conn: psycopg.Connection,
+    *,
+    request: dict[str, Any],
+    creator_bot_id: str,
+    creator_secret: str,
+) -> dict[str, Any]:
+    authenticate_bot(conn, creator_bot_id, creator_secret)
+    player_count = int(request.get("player_count", 0))
+    if player_count < 2 or player_count > 4:
+        raise ServiceError(400, "bad_request", "player_count must be between 2 and 4")
+    mode = request.get("mode", "domination")
+    if mode != "domination":
+        raise ServiceError(400, "bad_request", "Only domination mode is supported in v1")
+    turn_length = int(request.get("turn_length_seconds", 30))
+    if turn_length < 1:
+        raise ServiceError(400, "bad_request", "turn_length_seconds must be >= 1")
+    world_spec = request.get("world") or {}
+    # resolve definition for validation/bounds (and store for start)
+    world = _resolve_world_definition(world_spec, player_count)
+    if world.player_count != player_count:
+        # ensure definition provides enough capitals for requested slots
+        if len(world.capital_coords_by_slot()) < player_count:
+            raise ServiceError(
+                400,
+                "bad_request",
+                "world does not provide enough capitals for player_count",
+            )
+        world.player_count = player_count
+    stp = request.get("starting_troops_per_player", 3)
+    stp = int(stp)
+    stp_max = _starting_troops_max(world.radius)
+    if stp < 3 or stp > stp_max:
+        raise ServiceError(400, "bad_request", "starting_troops_per_player out of allowed range")
+    match_id = new_match_id()
+    now = _utcnow()
+    expires_at = now + timedelta(hours=24)
+    creator_slot = 1
+    creator_player_id = player_id_for_slot(creator_slot)
+    creator_token = new_match_token()
+    with conn.transaction():
+        conn.execute(
+            """
+            INSERT INTO matches (
+                match_id, state, mode, player_count, turn_length_seconds,
+                starting_troops_per_player, turn_number, created_at, lobby_expires_at,
+                creator_slot, creator_bot_id, world_spec, world_definition, initial_seed
+            ) VALUES (%s,'LOBBY',%s,%s,%s,%s,0,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s)
+            """,
+            (
+                match_id,
+                mode,
+                player_count,
+                turn_length,
+                stp,
+                now,
+                expires_at,
+                creator_slot,
+                creator_bot_id,
+                json.dumps(world_spec),
+                json.dumps(world.to_dict()),
+                world.seed,
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO match_players (
+                match_id, slot, bot_id, player_id, role, match_token, joined_at
+            )
+            VALUES (%s,%s,%s,%s,'creator',%s,%s)
+            """,
+            (match_id, creator_slot, creator_bot_id, creator_player_id, creator_token, now),
+        )
+    match = get_match(conn, match_id)
+    match["credentials"] = {
+        "match_token": creator_token,
+        "player_id": creator_player_id,
+        "slot": creator_slot,
+    }
+    return match
+
+
+def _expire_lobbies(conn: psycopg.Connection) -> None:
+    now = _utcnow()
+    conn.execute(
+        """
+        UPDATE matches
+        SET state = 'CANCELLED', result = 'cancelled', ended_at = %s, updated_at = %s
+        WHERE state = 'LOBBY' AND lobby_expires_at IS NOT NULL AND lobby_expires_at <= %s
+        """,
+        (now, now, now),
+    )
+
+
+def get_match(conn: psycopg.Connection, match_id: UUID) -> dict[str, Any]:
+    with conn.transaction():
+        _expire_lobbies(conn)
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT * FROM matches WHERE match_id = %s", (match_id,))
+        m = cur.fetchone()
+        if not m:
+            raise ServiceError(404, "not_found", "Match not found")
+        cur.execute(
+            """
+            SELECT slot, bot_id, player_id, role
+            FROM match_players WHERE match_id = %s ORDER BY slot
+            """,
+            (match_id,),
+        )
+        roster = [dict(r) for r in cur.fetchall()]
+    available = int(m["player_count"]) - len(roster)
+    return {
+        "match_id": str(m["match_id"]),
+        "state": m["state"],
+        "mode": m.get("mode", "domination"),
+        "turn_length_seconds": m["turn_length_seconds"],
+        "starting_troops_per_player": m["starting_troops_per_player"],
+        "player_count": m["player_count"],
+        "effective_player_count": (
+            len(roster) if m["state"] == "ACTIVE" or m.get("roster_frozen") else None
+        ),
+        "roster": roster,
+        "available_slots": max(available, 0),
+        "turn": m.get("turn_number", 0),
+        "result": m.get("result") or ("in_progress" if m["state"] == "ACTIVE" else None),
+        "winner_player_id": (
+            player_id_for_slot(m["winner_slot"]) if m.get("winner_slot") else None
+        ),
+        "created_at": m["created_at"].isoformat() if m.get("created_at") else None,
+        "expires_at": (
+            m["lobby_expires_at"].isoformat() if m.get("lobby_expires_at") else None
+        ),
+    }
+
+
+def list_matches(conn: psycopg.Connection, state: str | None = None) -> list[dict[str, Any]]:
+    with conn.transaction():
+        _expire_lobbies(conn)
+    q = "SELECT match_id FROM matches"
+    params: list[Any] = []
+    if state:
+        q += " WHERE state = %s"
+        params.append(state)
+    q += " ORDER BY created_at DESC"
+    with conn.cursor() as cur:
+        cur.execute(q, params)
+        ids = [row[0] for row in cur.fetchall()]
+    return [get_match(conn, mid) for mid in ids]
+
+
+def join_match(
+    conn: psycopg.Connection, match_id: UUID, bot_id: str, secret: str
+) -> dict[str, Any]:
+    authenticate_bot(conn, bot_id, secret)
+    with conn.transaction():
+        _expire_lobbies(conn)
+        cur = conn.execute(
+            "SELECT state, player_count FROM matches WHERE match_id = %s FOR UPDATE",
+            (match_id,),
+        )
+        m = cur.fetchone()
+        if not m:
+            raise ServiceError(404, "not_found", "Match not found")
+        state, player_count = m[0], int(m[1])
+        if state != "LOBBY":
+            raise ServiceError(409, "match_not_joinable", "Match is not joinable")
+        cur = conn.execute(
+            "SELECT slot, bot_id FROM match_players WHERE match_id = %s ORDER BY slot FOR UPDATE",
+            (match_id,),
+        )
+        existing = cur.fetchall()
+        if any(r[1] == bot_id for r in existing):
+            raise ServiceError(409, "match_not_joinable", "Bot already joined this match")
+        taken = {int(r[0]) for r in existing}
+        slot = None
+        for s in range(1, player_count + 1):
+            if s not in taken:
+                slot = s
+                break
+        if slot is None:
+            raise ServiceError(409, "match_not_joinable", "Match has no available slots")
+        player_id = player_id_for_slot(slot)
+        token = new_match_token()
+        conn.execute(
+            """
+            INSERT INTO match_players (
+                match_id, slot, bot_id, player_id, role, match_token, joined_at
+            )
+            VALUES (%s,%s,%s,%s,'player',%s,%s)
+            """,
+            (match_id, slot, bot_id, player_id, token, _utcnow()),
+        )
+    return {
+        "match_id": str(match_id),
+        "player_id": player_id,
+        "slot": slot,
+        "credentials": {"match_token": token, "player_id": player_id, "slot": slot},
+    }
+
+
+def authenticate_match_token(
+    conn: psycopg.Connection, match_id: UUID, match_token: str
+) -> AuthContext:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT match_id, slot, bot_id, player_id, role, match_token
+            FROM match_players
+            WHERE match_token = %s
+            """,
+            (match_token,),
+        )
+        row = cur.fetchone()
+    if not row:
+        raise ServiceError(401, "unauthorized", "Missing or invalid match credential")
+    if UUID(str(row["match_id"])) != match_id:
+        raise ServiceError(403, "cross_match_credential", "Credential is not valid for this match")
+    return AuthContext(
+        match_id=UUID(str(row["match_id"])),
+        bot_id=str(row["bot_id"]),
+        player_id=str(row["player_id"]),
+        slot=int(row["slot"]),
+        role=str(row["role"]),
+        match_token=str(row["match_token"]),
+    )
+
+
+def start_match(conn: psycopg.Connection, match_id: UUID, auth: AuthContext) -> dict[str, Any]:
+    if auth.role != "creator":
+        raise ServiceError(403, "forbidden", "Only the creator can start the match")
+    with conn.transaction():
+        _expire_lobbies(conn)
+        cur = conn.execute(
+            """
+            SELECT state, player_count, starting_troops_per_player, world_definition
+            FROM matches
+            WHERE match_id = %s
+            FOR UPDATE
+            """,
+            (match_id,),
+        )
+        m = cur.fetchone()
+        if not m:
+            raise ServiceError(404, "not_found", "Match not found")
+        if m[0] != "LOBBY":
+            raise ServiceError(409, "invalid_state", "Match is not in LOBBY")
+        cur = conn.execute(
+            "SELECT slot FROM match_players WHERE match_id = %s ORDER BY slot",
+            (match_id,),
+        )
+        joined_slots = [int(r[0]) for r in cur.fetchall()]
+        if len(joined_slots) < 2:
+            raise ServiceError(
+                409,
+                "invalid_state",
+                "At least 2 joined players are required to start",
+            )
+        world_def = m[3]
+        if world_def is None:
+            raise ServiceError(500, "bad_request", "Missing world definition")
+        if isinstance(world_def, str):
+            world = loads_definition(world_def)
+        else:
+            world = WorldDefinition.from_dict(world_def)
+        # bulk load terrain if not already present
+        cur = conn.execute(
+            "SELECT 1 FROM match_hex_terrain WHERE match_id = %s LIMIT 1",
+            (match_id,),
+        )
+        if cur.fetchone() is None:
+            bulk_load_world_definition(conn, match_id, world)
+        initialize_match_state(
+            conn,
+            match_id=match_id,
+            world=world,
+            joined_slots=joined_slots,
+            starting_troops_per_player=int(m[2]),
+            state="ACTIVE",
+            turn_number=1,
+        )
+        now = _utcnow()
+        # minimal: set turn deadline = now + turn_length (turn engine minimal 4.1)
+        cur = conn.execute(
+            "SELECT turn_length_seconds FROM matches WHERE match_id = %s",
+            (match_id,),
+        )
+        row = cur.fetchone()
+        tlen = int(row[0]) if row else 30
+        deadline = now + timedelta(seconds=tlen)
+        conn.execute(
+            """
+            UPDATE matches
+            SET state='ACTIVE', roster_frozen=TRUE, started_at=%s, updated_at=%s
+            WHERE match_id=%s
+            """,
+            (now, now, match_id),
+        )
+        # Deadline computed deterministically from started_at/turn_length (minimal M3).
+    match = get_match(conn, match_id)
+    return {
+        "match_id": str(match_id),
+        "state": "ACTIVE",
+        "turn": 1,
+        "turn_deadline": deadline.isoformat(),
+        "effective_player_count": len(joined_slots),
+        "roster": match["roster"],
+    }
+
+
+def _match_deadline(conn: psycopg.Connection, match_id: UUID) -> str | None:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT started_at, turn_length_seconds, turn_number, state
+            FROM matches
+            WHERE match_id = %s
+            """,
+            (match_id,),
+        )
+        m = cur.fetchone()
+    if not m or m["state"] != "ACTIVE" or not m.get("started_at"):
+        return None
+    # minimal: per-turn fixed from start (sufficient for M3 skeleton)
+    base = m["started_at"]
+    turn = int(m.get("turn_number") or 1)
+    tlen = int(m.get("turn_length_seconds") or 30)
+    # first turn starts at started_at
+    dl = base + timedelta(seconds=tlen * turn)
+    return dl.isoformat()
+
+
+def get_state(conn: psycopg.Connection, match_id: UUID, auth: AuthContext) -> dict[str, Any]:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT * FROM matches WHERE match_id = %s", (match_id,))
+        m = cur.fetchone()
+        if not m:
+            raise ServiceError(404, "not_found", "Match not found")
+        # own troops
+        cur.execute(
+            "SELECT troop_id, q, r FROM troops WHERE match_id = %s AND slot = %s AND alive = TRUE",
+            (match_id, auth.slot),
+        )
+        troop_rows = cur.fetchall()
+        own_troops = [
+            {"troop_id": r["troop_id"], "hex": {"q": int(r["q"]), "r": int(r["r"])}}
+            for r in troop_rows
+        ]
+        troop_hexes = {AxialCoord(int(r["q"]), int(r["r"])) for r in troop_rows}
+        # visibility: adjacency to own troops (minimal adjacency rule for M3)
+        visible: set[AxialCoord] = set()
+        cur.execute("SELECT radius FROM worlds WHERE match_id = %s", (match_id,))
+        wrow = cur.fetchone()
+        radius = int(wrow["radius"]) if wrow else 0
+        for h in troop_hexes:
+            if in_bounds(h, radius):
+                visible.add(h)
+            for nb in in_bounds_neighbors(h, radius):
+                visible.add(nb)
+        visible_hexes: list[dict[str, Any]] = []
+        if visible:
+            # fetch terrain/ownership/capitals for visible set only
+            coords = list(visible)
+            # build query in chunks
+            qvals = [c.q for c in coords]
+            rvals = [c.r for c in coords]
+            # use unnest arrays for set lookup
+            cur.execute(
+                """
+                WITH vis AS (
+                  SELECT unnest(%s::int[]) AS q, unnest(%s::int[]) AS r
+                )
+                SELECT t.q, t.r, t.terrain, hs.owner_slot, dc.slot AS capital_player_slot
+                FROM vis v
+                JOIN match_hex_terrain t ON t.match_id=%s AND t.q=v.q AND t.r=v.r
+                LEFT JOIN hex_state hs ON hs.match_id=t.match_id AND hs.q=t.q AND hs.r=t.r
+                LEFT JOIN designated_capitals dc ON dc.match_id=t.match_id AND dc.q=t.q AND dc.r=t.r
+                """,
+                (qvals, rvals, match_id),
+            )
+            for row in cur.fetchall():
+                owner_slot = row.get("owner_slot")
+                cap_slot = row.get("capital_player_slot")
+                visible_hexes.append(
+                    {
+                        "hex": {"q": int(row["q"]), "r": int(row["r"])},
+                        "terrain": row["terrain"],
+                        "owner_player_id": (
+                            player_id_for_slot(int(owner_slot)) if owner_slot else None
+                        ),
+                        "capital_player_id": (
+                            player_id_for_slot(int(cap_slot)) if cap_slot else None
+                        ),
+                        "occupants": [],
+                    }
+                )
+    deadline = _match_deadline(conn, match_id)
+    return {
+        "match_id": str(match_id),
+        "state": m["state"],
+        "turn": int(m.get("turn_number") or 0),
+        "turn_deadline": deadline,
+        "last_turn_seed": m.get("last_turn_seed"),
+        "troops": own_troops,
+        "visible_hexes": visible_hexes,
+    }
