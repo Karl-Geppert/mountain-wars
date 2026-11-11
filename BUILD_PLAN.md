@@ -40,6 +40,28 @@ Incremental, testable build plan for `core-game-loop` (see `openspec/changes/cor
 - [ ] **M9** War-room & spectator
 - [ ] **M10** Observability & ops readiness
 
+## Testing cadence by milestone
+
+Testing is **staged per spec** but introduced **incrementally** (not big-bang): bake fast/local checks into each milestone, and promote heavy gates in `test-hardening` once behavior/contracts stabilize.
+
+- **`core-game-loop` (change 1):** unit, integration, and contract (OpenAPI/Schemathesis) in CI.
+- **`test-hardening` (change 2):** property (Hypothesis), mutation gate (mutmut ≥80%), e2e bot tournaments, drift detection (OpenAPI diff + golden-master replay). Run mutation/drift report-only before blocking, per its plan.
+
+| Test type | When to introduce | Notes |
+|---|---|---|
+| **Unit** | **M0+ (every milestone)** | Co-develop with code; gate each milestone. High value for pure logic (M1 world/bounds, M5 combat). |
+| **Integration** | **M2+** (DB), **M3+** (API/turn flow) | Add per capability as it lands (lifecycle, turn cycle, persistence/resume, multi-match). Full turn-cycle gate at M8 (12.3). |
+| **Contract (Schemathesis)** | **M3/M4 incremental, gate M7** | Validate endpoints as they appear; full OpenAPI contract green at M7 and kept green. |
+| **Determinism / seed & golden-seed checks** | **M1, M4, M5, M8** | Same seed+inputs ⇒ same world/rolls/resolution/replay. Assert in generator (M1), RNG/turns (M4), dice/combat (M5), e2e+replay (M8); foundation for golden-master drift. |
+| **Property-based (Hypothesis)** | **Start M1, expand M4–M6, formalize in `test-hardening`** | M1: generator/bounds/reachability invariants. M4–M6: state/turn/combat/economy invariants (non-negative troops, fog bounds, termination, determinism). Grow with modules; comprehensive battery/gate in hardening. |
+| **Metamorphic** | **Alongside property tests (M1, M4–M6+)** | Relations where oracles are hard: seed⇒identical output, axial math/bounds invariances, resolution consistency under equivalent inputs/seeded replay, invariant preservation under controlled changes. Implement as Hypothesis strategies/relations. |
+| **Mutation (mutmut)** | **Report-only from M4–M5, enforce ≥80% in `test-hardening`** | Measure per stabilized module early to strengthen tests; avoid blocking gate while rules move. Flip to blocking after report-only cycle once core stabilizes. |
+| **E2E bot match (smoke)** | **M8** | Single complete deterministic match (reference bot) as playable gate. |
+| **E2E bot tournaments** | **`test-hardening` (post-M8)** | Multi-strategy, seeded tournament matrix on stable rules. |
+| **Drift detection (OpenAPI diff + golden-master replay)** | **`test-hardening` (post-M8)** | Requires baseline contract + recorded golden replays from deterministic e2e (M7/M8 artifacts). |
+
+**Rule of thumb:** per milestone, add unit/integration (+ contract where relevant) for what shipped, and property/metamorphic/determinism invariants for pure or rule-heavy logic while fresh; reserve enforced mutation/tournament/drift gates for the hardening phase on stable behavior.
+
 ## Notes & dependencies
 - **M8** is the first fully playable end-to-end gate; do not treat earlier milestones as “done-done” for gameplay until M8 passes.
 - Some work parallelizes within a milestone (e.g. pure rules vs API wiring) but merges only behind that milestone’s test gate.
