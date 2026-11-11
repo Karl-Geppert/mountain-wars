@@ -70,6 +70,7 @@
 ## 10. Reference bot
 
 - [ ] 10.1 Implement a reference Python bot that fetches state, declares actions, fetches dice-state, and submits assignments within the window; verify an e2e test plays a full match to completion against a second bot
+- [ ] 10.2 Write and maintain `docs/BOT_AUTHORING.md` (game overview/mechanics, API & dice-assignment protocol, how to build a player/bot client, examples) and provide a minimal example client aligned with it; verify end-to-end play tests (multiple bot clients, full match completion) validate the instructions and OpenAPI contract
 
 ## 11. Observability
 
@@ -80,6 +81,7 @@
 - [ ] 11.5 Implement publicly readable GET /matches/{match_id}/replay (initial seed, world definition reference, per-turn actions, dice results, winner/result), available for ACTIVE and FINISHED (ACTIVE snapshot through latest resolved turn), and verify a replay reconstructs the match deterministically
 - [ ] 11.6 Implement publicly readable GET /matches/{match_id}/bots/{bot_id}/stats (actions per turn, time-to-submit distribution/percentiles, timeout count, combat outcomes, result) and verify stats for both an ACTIVE and a FINISHED match
 - [ ] 11.7 Implement publicly readable GET /bots/{bot_id}/stats (matches played, win rate, per-match performance trends) and verify the aggregate view supports comparing bot versions
+- [ ] 11.8 Write `docs/OBSERVABILITY.md` (runtime/operations playbook): document what is shown where (metrics, structured logs/correlation IDs, SLOs/alerts, replay and bot-stats endpoints, war-room signals) and runbooks for common incidents (turn-resolution failures, latency/SLO burn, downtime/recovery, spectator-token misuse)
 
 ## 12. Change-1 test battery
 
