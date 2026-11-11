@@ -42,3 +42,10 @@ Water hexes (including fords) SHALL NOT count toward territory income and SHALL 
 #### Scenario: Income excludes water
 - **WHEN** income is calculated for a player occupying only land hexes and a ford
 - **THEN** only the land hexes count toward the troop total
+
+### Requirement: Non-capital city terrain (v1)
+A hex with `city` terrain that is **not** a current designated capital SHALL have **no special gameplay effect in v1**. It is passable/occupiable territory treated as ordinary land for movement, combat, visibility, and territory income (not a water hex). “Capital” effects apply only to hexes designated by `capital_player_id`, independent of underlying terrain.
+
+#### Scenario: Non-capital city behaves as ordinary territory
+- **WHEN** a non-capital `city` hex (including a reverted unfilled-slot former capital) is occupied or traversed
+- **THEN** it follows the same rules as land terrain for movement, combat, fog-of-war, and territory income, with no additional bonus or penalty

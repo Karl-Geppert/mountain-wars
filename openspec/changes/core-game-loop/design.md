@@ -97,6 +97,8 @@ Greenfield game server (see proposal.md — Why). The design must satisfy the no
 
 **32. Capital capture, swap, and domination victory (#5).** v1 is **Domination-only** (future TODO: `sudden_death` instant capital-capture win). Occupying an enemy player’s **current designated capital** at resolution captures it (incl. undefended), causing **income suspension** for that owner while enemy-held (regain by re-invade or vacate); it does **not** transfer capital designation unless a swap occurs. In a **2-player symmetric mutual capture** in the same turn, designated capitals **swap allegiance** at end of step 2 (applies for step 3) with **normal income rules** after swap; non-mutual captures do not swap. **Multi-player/cycle swaps: TODO**. **Elimination:** 0 troops at end of turn **after income** (respawn possible if eligible at step 3). **Victory:** last standing wins (3–4p continue as players eliminated); **simultaneous total elimination/mutual annihilation = draw**. Win checked at step 4 (post-resolution, post-income). Hex state exposes **`capital_player_id`** (nullable, current designated capital owner) when visible/god-view so bots can identify capitals. Designated capital is persisted per (match, player) and mutable only via 2p swap.
 
+**33. Non-capital city terrain (6A).** `city` terrain hexes that are not a current designated capital (including reverted unfilled-slot former capitals) have **no special gameplay effect in v1** — purely decorative/ordinary passable territory treated like land for movement, combat, visibility, and territory income. Capital-specific effects apply only via `capital_player_id`.
+
 ## Risks / Trade-offs
 
 - [30s window may be tight for bots with many troops] → Mitigation: rate limits are configurable; timeout metrics will show real bot behavior; window length is a match parameter
@@ -119,4 +121,5 @@ Greenfield — no migration. Deploy order: schema migration scripts run at servi
 - **Future/TODO:** `sudden_death` instant capital-capture-win mode variant
 - **Future/TODO:** multi-player/cycle mutual capital-swap rules (v1 defines 2-player symmetric swap only)
 - **Future/TODO:** single-pass N-way contest mechanic (pairwise sequential chosen for v1; design TBD)
+- **Future/TODO:** city/terrain gameplay effects — e.g. troop types/equipment/industrial benefits in cities; terrain-based combat or movement modifiers (city/woodland/water/open; cities/water slowing movement). (v1: non-capital cities decorative, Decision 33)
 - **Balance/tuning (future):** optional dice caps or other levers if 1-die-per-troop + entrenchment skews large-force engagements (v1 as specified)
