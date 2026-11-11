@@ -23,6 +23,7 @@ Mountain Wars is a **server-authoritative, online multiplayer strategy game** (R
 ## Documentation
 
 - **Build plan & progress:** [`BUILD_PLAN.md`](BUILD_PLAN.md)
+- **Changelog / build log:** [`CHANGELOG.md`](CHANGELOG.md) — implemented milestones and verification notes
 - **Bot/player authoring (WIP):** [`docs/BOT_AUTHORING.md`](docs/BOT_AUTHORING.md) — how to build a client/bot, game mechanics/protocol overview, dice assignment flow; intended to be validated by end-to-end play tests (M8).
 - **Observability & operations playbook (WIP):** [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md) — what is shown where (metrics/logs/SLOs/alerts/replay/stats/war-room) and runtime runbooks.
 - **Canonical specs & contract:** [`openspec/changes/core-game-loop/`](openspec/changes/core-game-loop/) (`design.md`, `specs/`, `openapi.yaml`, `tasks.md`)

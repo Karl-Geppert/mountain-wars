@@ -1,0 +1,47 @@
+# Changelog / Build Log
+
+Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). This log records implemented milestones, notable changes, and verification notes.
+
+## [Unreleased]
+- Next: **M3 — Match lifecycle & identity (walking skeleton)** (`tasks.md` 14.1–14.6, 8.2–8.4, 4.1 minimal).
+
+## M2 — Persistence & map I/O (`54c8ac0`)
+**Scope:** `core-game-loop/tasks.md` 3.1–3.5
+
+**Delivered** (`src/mountain_wars/db/`, config, tests):
+- **Schema & migrations (3.1):** idempotent SQL migration `db/migrations/001_initial.sql` + runner `db/migrate.py` (applies in order, records in `schema_migrations`, safe to re-run). Tables: `worlds`, `matches`, static `match_hex_terrain`, dynamic `hex_state`, `owned_hex_counters`, `troops` (stable match-scoped `troop_id`), `intents`, `turn_deltas`, `entrenchment_tenure` (per hex/controlling slot), `designated_capitals` (per match/slot); all `match_id`-scoped with composite indexes including `(match_id, q, r)` where relevant.
+- **Bulk load & initial state (3.2):** `persistence.bulk_load_world_definition` (COPY-based bulk load) and `initialize_match_state` — binds joined slots/capitals in deterministic order, places `starting_troops_per_player` at bound capitals (capital-only ownership/counters), persists designated capitals, reverts unfilled-slot capitals to non-capital unowned hexes retaining terrain, initializes entrenchment tenure at turn 1.
+- **Windowed queries (3.3):** `query_window_hexes` over indexed `(match_id,q,r)` bbox, joins dynamic/terrain/capital state, and clips results to in-bounds hexes even when the window extends beyond bounds (no full-map read).
+- **Owned-hex counters (3.4):** transactional `transfer_hex_ownership` (row-locked hex_state update + counter adjustments) and `get_owned_hex_count`.
+- **Turn deltas & resume (3.5):** `record_turn_delta`, tenure helpers (`upsert/reset_entrenchment_tenure`), `set_designated_capital`, and `load_match_resume_state` to restore match/hex ownership, troops (incl. `troop_id`s), tenure, designated capitals, counters, and turn number.
+- **Config/deps:** added `psycopg[binary,pool]` and `database_url`/`test_database_url` settings; DB test fixtures (`tests/conftest.py`) and `db` pytest marker.
+
+**Verification:**
+- `python -m ruff check .` clean; `python -m mypy src tests` clean.
+- `python -m pytest -q`: 19 passed, 5 skipped (existing non-DB tests pass).
+- DB-backed M2 tests implemented in `tests/test_db_persistence.py` (migrations idempotent, full/partial roster init, windowed+clipped queries, concurrent ownership/counter consistency, turn-delta/resume). They are skipped without a configured Postgres test DB. Run with `MOUNTAIN_WARS_TEST_DATABASE_URL` (or `TEST_DATABASE_URL`); optional `MW_TEST_1M=1` runs the window query against a ~1M-hex synthetic map (radius 577).
+
+## Documentation scaffolds (`05f3b13`)
+- Added `docs/BOT_AUTHORING.md` (bot/player-client guide, WIP) and `docs/OBSERVABILITY.md` (runtime/ops playbook, WIP).
+- Updated `README.md`, `BUILD_PLAN.md`, and `tasks.md` to treat docs as first-class deliverables (bot-authoring validated by M8 e2e; observability playbook in M10).
+
+## M1 — World core, pure/deterministic (`0b13559`)
+**Scope:** `core-game-loop/tasks.md` 2.1–2.6
+
+**Delivered** (`src/mountain_wars/world/`):
+- Axial hex model/bounds/adjacency (`coords.py`): hexagonal bounds `max(|q|,|r|,|q+r|) <= R`, in-bounds validation, 6 neighbor offsets, bounds-filtered neighbors, hex distance.
+- Seeded deterministic world generation (`generator.py`) with configurable radius/water ratio.
+- Capital placement/validation (per-slot, separation constraints, in-bounds/on land or city) and ford placement/validation (crossable water with opposite-side land/city adjacency) with reachability checks (unreachable capitals reported).
+- JSON world definitions (`model.py`, `definition.py`) and CLI/in-server paths (`cli.py`, `python -m mountain_wars.world.cli`).
+
+**Verification:** unit/determinism/rejection/reachability tests and CLI load test added; `ruff`, `mypy`, and `pytest` passing at milestone completion.
+
+## M0 — Scaffold & CI (`375f653`)
+**Scope:** `core-game-loop/tasks.md` 1.1–1.2
+
+**Delivered:**
+- Python 3.12+ project skeleton (`pyproject.toml`, src layout `src/mountain_wars/`) with FastAPI app (`main.py`), config (`config.py`, env `MOUNTAIN_WARS_*`), and structured logging (`logging.py`).
+- Smoke tests (`tests/test_smoke.py`) and dev tooling (pytest, ruff, mypy).
+- GitHub Actions CI (`.github/workflows/ci.yml`) for lint, type check, and tests.
+
+**Verification:** app boots/health responds; smoke tests, ruff, and mypy passing.
