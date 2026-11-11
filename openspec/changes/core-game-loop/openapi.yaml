@@ -665,7 +665,7 @@ paths:
     get:
       tags: [war-room, matches]
       summary: Get or mint the per-match spectator token (creator only, Policy A)
-      description: Returns the match's spectator token, minting it if none exists. Available from LOBBY through match end. Requires creator's per-match credential.
+      description: Returns the match's spectator token, minting it if none exists. Available from LOBBY through match end. Requires creator's per-match credential. Observer-only; do not share with active participants/bots. Operations are audit-logged.
       responses:
         '200':
           description: Spectator token
@@ -712,7 +712,7 @@ paths:
     post:
       tags: [war-room, matches]
       summary: Rotate the per-match spectator token (creator only, Policy A)
-      description: Issues a new spectator token, invalidates the previous token, and returns the new token. Available from LOBBY through match end.
+      description: Issues a new spectator token, invalidates the previous token, and returns the new token. Available from LOBBY through match end. Observer-only; do not share with active participants/bots. Operations are audit-logged.
       requestBody:
         required: false
         content:

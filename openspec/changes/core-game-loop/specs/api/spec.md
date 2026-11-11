@@ -63,15 +63,15 @@ The war-room SHALL fetch map slices via GET /matches/{match_id}/map/window with 
 - **THEN** the server rejects excess requests with a `429 rate_limit` error
 
 ### Requirement: Spectator token management (Policy A)
-Each match SHALL have a per-match spectator token scoped to the match_id, usable only for spectator/god-view access (not for mutating or bot endpoints). The match creator SHALL be able to mint, retrieve, and rotate the spectator token at any time from LOBBY through match end via a creator-only endpoint authenticated with the creator's per-match credential.
+Each match SHALL have a per-match spectator token scoped to the match_id, usable only for spectator/god-view access (not for mutating or bot endpoints). The match creator SHALL be able to mint, retrieve, and rotate the spectator token at any time from LOBBY through match end via a creator-only endpoint authenticated with the creator's per-match credential. The server SHALL emit audit log entries for spectator token mint, retrieve, and rotate operations (match_id, actor/creator, timestamp). Spectator tokens are for observers only and MUST NOT be shared with active match participants or their bots.
 
 #### Scenario: Creator obtains spectator token
 - **WHEN** the match creator requests the spectator token for a match in LOBBY, ACTIVE, or FINISHED
-- **THEN** the server returns the match's per-match spectator token (minting it if none exists)
+- **THEN** the server returns the match's per-match spectator token (minting it if none exists) and records an audit log entry
 
 #### Scenario: Creator rotates spectator token
 - **WHEN** the match creator rotates the spectator token
-- **THEN** the server issues a new per-match spectator token, invalidates the previous token, and returns the new token
+- **THEN** the server issues a new per-match spectator token, invalidates the previous token, returns the new token, and records an audit log entry
 
 #### Scenario: Non-creator cannot manage spectator token
 - **WHEN** a non-creator or a spectator credential attempts to mint, retrieve, or rotate the spectator token

@@ -12,7 +12,7 @@ The war-room SHALL display the current map state and SHALL refresh its view afte
 - **THEN** the war-room's next poll shows the new ownership and troop positions
 
 ### Requirement: God view for spectators
-The war-room SHALL render the full match state (all players' territories and troops) regardless of any single player's fog-of-war visibility. Access to god-view map data SHALL require a privileged per-match spectator credential (separate from per-match bot credentials), obtainable per the match's spectator token policy (Policy A: creator-minted, retrievable lobby through match end).
+The war-room SHALL render the full match state (all players' territories and troops) regardless of any single player's fog-of-war visibility. Access to god-view map data SHALL require a privileged per-match spectator credential (separate from per-match bot credentials), obtainable per the match's spectator token policy (Policy A: creator-minted, retrievable lobby through match end). Spectator tokens are for observers only and MUST NOT be shared with active match participants or their bots.
 
 #### Scenario: Spectator sees everything
 - **WHEN** an authenticated spectator opens the war-room
