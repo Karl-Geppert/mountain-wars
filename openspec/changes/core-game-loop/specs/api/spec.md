@@ -23,11 +23,11 @@ Every mutating request SHALL authenticate the bot with an API credential scoped 
 - **THEN** the server rejects the request with an authorization error
 
 ### Requirement: Turn state endpoint
-Bots SHALL fetch the current turn state via GET /matches/{match_id}/state, returning the player's troops (each identified by a unique troop_id), visible hexes, the turn deadline, and the current turn number — never the whole map. Troop IDs SHALL be stable for the lifetime of that troop in the match.
+Bots SHALL fetch the current turn state via GET /matches/{match_id}/state, returning the player's troops (each identified by a unique troop_id), visible hexes, the turn deadline, and the current turn number — never the whole map. Troop IDs SHALL be stable for the lifetime of that troop in the match. Visible hex data SHALL include capital designation (`capital_player_id`, nullable) when the hex is a current designated capital.
 
 #### Scenario: Sliced state fetch
 - **WHEN** a bot requests state at the start of a turn
-- **THEN** the response contains only that bot's troops (with troop_id) and visible hexes plus the turn deadline
+- **THEN** the response contains only that bot's troops (with troop_id) and visible hexes (including capital designation when applicable) plus the turn deadline
 
 ### Requirement: Action submission endpoint
 Bots SHALL submit per-troop actions via POST /matches/{match_id}/turn/actions within the turn window. Each action SHALL identify the acting troop by troop_id.
@@ -44,11 +44,15 @@ Moving a troop into an enemy-occupied hex SHALL declare an attack and form a ser
 - **THEN** the server records all three steps and resolves the attack at turn end
 
 ### Requirement: War-room map window endpoint
-The war-room SHALL fetch map slices via GET /matches/{match_id}/map/window with bounding-box parameters, returning terrain and occupancy for the requested window only. Access to the map window endpoint SHALL require a **privileged spectator credential** (separate from per-match bot credentials). Hex data MAY include entrenchment status for the controlling player where applicable.
+The war-room SHALL fetch map slices via GET /matches/{match_id}/map/window with bounding-box parameters, returning terrain and occupancy for the requested window only. A requested window MAY extend beyond map bounds; the response SHALL include only in-bounds hexes. Access to the map window endpoint SHALL require a **privileged spectator credential** (separate from per-match bot credentials). Hex data MAY include entrenchment status for the controlling player where applicable.
 
 #### Scenario: Viewport query
 - **WHEN** a privileged spectator requests a coordinate window
-- **THEN** the response contains only hexes within that window and includes full occupancy detail for the god view (including entrenchment status when applicable)
+- **THEN** the response contains only in-bounds hexes within that window and includes full occupancy detail for the god view (including entrenchment status when applicable)
+
+#### Scenario: Window beyond bounds
+- **WHEN** a requested window extends beyond the map bounds
+- **THEN** the response includes only the in-bounds hexes that fall within the window (no out-of-bounds hexes)
 
 ### Requirement: Spectator token management (Policy A)
 Each match SHALL have a per-match spectator token scoped to the match_id, usable only for spectator/god-view access (not for mutating or bot endpoints). The match creator SHALL be able to mint, retrieve, and rotate the spectator token at any time from LOBBY through match end via a creator-only endpoint authenticated with the creator's per-match credential.

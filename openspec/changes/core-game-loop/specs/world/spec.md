@@ -11,12 +11,23 @@ The world SHALL be a hex grid addressed by axial coordinates (q, r). Each hex SH
 - **WHEN** a world of a given size is created
 - **THEN** every hex is addressable by a unique (q, r) pair and every coordinate within the grid maps to exactly one hex
 
+### Requirement: Map bounds and shape
+The valid map SHALL be a **hexagonal region of radius R** centered at `(0,0)`, where `size = R` (the map radius). A coordinate `(q, r)` is in-bounds iff `max(|q|, |r|, |q+r|) <= R`; all other coordinates are outside the map and are not valid hexes.
+
+#### Scenario: In-bounds predicate
+- **WHEN** a world is created with size (radius) R
+- **THEN** exactly the hexes satisfying `max(|q|, |r|, |q+r|) <= R` exist in the map (total `3R(R+1)+1`), centered at `(0,0)`
+
+#### Scenario: Out-of-bounds coordinates rejected
+- **WHEN** an action, request, or target references a coordinate outside the map bounds
+- **THEN** the server rejects it as invalid (e.g. `invalid_action` or `bad_request`)
+
 ### Requirement: Coordinate-computable adjacency
 The six neighbors of a hex SHALL be computable from its axial coordinates alone, without stored edge data.
 
 #### Scenario: Neighbor lookup
 - **WHEN** the neighbors of hex (q, r) are requested
-- **THEN** the system returns the six axial neighbor coordinates, filtering out any that fall outside the grid
+- **THEN** the system returns the six axial neighbor coordinates, filtering out any that fall outside the grid/map bounds
 
 ### Requirement: Ford crossing hexes
 A water hex MAY be flagged as crossable (a ford). A ford SHALL be one hex wide, SHALL be adjacent to land on at least one hex on each of two opposite sides, and SHALL behave as passable terrain for movement.

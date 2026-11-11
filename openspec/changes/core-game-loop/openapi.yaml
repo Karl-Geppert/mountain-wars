@@ -81,7 +81,7 @@ paths:
                     seed: 12345
                     generator: { size: 100, water_ratio: 0.25 }
                   player_count: 2
-                  mode: sudden_death
+                  mode: domination
                   turn_length_seconds: 30
       responses:
         '201':
@@ -95,7 +95,7 @@ paths:
                   value:
                     match_id: m_1001
                     state: LOBBY
-                    mode: sudden_death
+                    mode: domination
                     turn_length_seconds: 30
                     player_count: 2
                     roster:
@@ -140,7 +140,7 @@ paths:
                     matches:
                       - match_id: m_1001
                         state: LOBBY
-                        mode: sudden_death
+                        mode: domination
                         turn_length_seconds: 30
                         player_count: 2
                         roster:
@@ -168,7 +168,7 @@ paths:
                   value:
                     match_id: m_1001
                     state: ACTIVE
-                    mode: sudden_death
+                    mode: domination
                     turn_length_seconds: 30
                     player_count: 2
                     roster:
@@ -351,14 +351,18 @@ paths:
                       - hex: { q: 0, r: 0 }
                         terrain: city
                         owner_player_id: p_1
+                        capital_player_id: p_1
                         occupants:
                           - player_id: p_1
                             count: 3
                             troop_ids: [t_p1_1, t_p1_2, t_p1_3]
+                        entrenched: false
                       - hex: { q: 1, r: 0 }
                         terrain: land
                         owner_player_id: null
+                        capital_player_id: null
                         occupants: []
+                        entrenched: false
                     last_turn_seed: null
         '401':
           description: Missing or invalid credentials
@@ -776,7 +780,7 @@ paths:
     get:
       tags: [war-room]
       summary: Fetch a map window (terrain and occupancy, god view)
-      description: Bounding-box slice only. Requires a spectator/privileged token (separate from per-match bot credentials).
+      description: Bounding-box slice over axial coords; windows may extend beyond map bounds and responses include only in-bounds hexes. Requires a spectator/privileged token (separate from per-match bot credentials).
       security:
         - SpectatorToken: []
       responses:
@@ -794,17 +798,23 @@ paths:
                       - hex: { q: 0, r: 0 }
                         terrain: city
                         owner_player_id: p_1
+                        capital_player_id: p_1
                         occupants:
                           - { player_id: p_1, count: 3, troop_ids: [t_p1_1, t_p1_2, t_p1_3] }
+                        entrenched: false
                       - hex: { q: 1, r: 0 }
                         terrain: land
                         owner_player_id: null
+                        capital_player_id: null
                         occupants: []
+                        entrenched: false
                       - hex: { q: 2, r: 1 }
                         terrain: city
                         owner_player_id: p_2
+                        capital_player_id: p_2
                         occupants:
                           - { player_id: p_2, count: 3, troop_ids: [t_p2_1, t_p2_2, t_p2_3] }
+                        entrenched: false
         '400':
           description: Bad request
           content:
@@ -923,7 +933,8 @@ components:
 
     GameMode:
       type: string
-      enum: [sudden_death, domination]
+      enum: [domination]
+      description: "v1 domination only (elimination-based). Future TODO: sudden_death instant capital-capture-win variant."
 
     Terrain:
       type: string
@@ -954,7 +965,9 @@ components:
             generator:
               type: object
               properties:
-                size: { type: integer }
+                size:
+                  type: integer
+                  description: "Map radius R (hexagonal region centered at (0,0), in-bounds: max(|q|,|r|,|q+r|) <= R)."
                 water_ratio: { type: number }
                 player_count: { type: integer }
               additionalProperties: true
@@ -1134,6 +1147,9 @@ components:
         terrain: { $ref: '#/components/schemas/Terrain' }
         owner_player_id:
           type: ['string', 'null']
+        capital_player_id:
+          type: ['string', 'null']
+          description: Player whose current designated capital this hex is, or null if not a designated capital.
         occupants:
           type: array
           items: { $ref: '#/components/schemas/Occupant' }
@@ -1171,6 +1187,9 @@ components:
         terrain: { $ref: '#/components/schemas/Terrain' }
         owner_player_id:
           type: ['string', 'null']
+        capital_player_id:
+          type: ['string', 'null']
+          description: Player whose current designated capital this hex is, or null if not a designated capital.
         occupants:
           type: array
           items: { $ref: '#/components/schemas/Occupant' }

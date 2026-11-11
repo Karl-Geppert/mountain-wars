@@ -23,7 +23,7 @@ Each turn SHALL run within a single configurable time window (default 30 seconds
 - **THEN** the server stops accepting actions for that turn and begins resolution for the turn
 
 ### Requirement: Turn resolution pipeline
-Each turn SHALL follow this pipeline: (1) **Window** — the action window is open for declarations, state fetches, dice-state fetches, and assignments against the turn's start-of-turn state. (2) **Resolve intents** — after the window closes (deadline or early resolution), the server resolves all declared intents simultaneously from start-of-turn positions: validate move/retreat intents against start-of-turn state, form attack units, resolve combat and assignments (including deterministic sequencing where required), and apply resulting movement, occupancy, and ownership changes. (3) **Income** — award territory income and spawn new troops at capitals per economy rules; troops spawned by this step SHALL NOT act until the next turn. (4) **Win check & advance** — evaluate win/elimination/draw conditions, persist the turn outcome, and advance to the next turn or end the match. Defenders SHALL NOT be required to submit any input for combat resolution.
+Each turn SHALL follow this pipeline: (1) **Window** — the action window is open for declarations, state fetches, dice-state fetches, and assignments against the turn's start-of-turn state. (2) **Resolve intents** — after the window closes (deadline or early resolution), the server resolves all declared intents simultaneously from start-of-turn positions: validate move/retreat intents against start-of-turn state, form attack units, resolve combat and assignments (including deterministic sequencing where required), apply resulting movement, occupancy, and ownership changes, and apply any 2-player mutual capital swap at end of resolution. (3) **Income** — award territory income and spawn new troops at current designated capitals per economy rules (evaluated against post-resolution/post-swap state); troops spawned by this step SHALL NOT act until the next turn. (4) **Win check & advance** — evaluate elimination (0 troops after income) and win/draw conditions, persist the turn outcome, and advance to the next turn or end the match. Defenders SHALL NOT be required to submit any input for combat resolution.
 
 #### Scenario: Defender needs no input
 - **WHEN** a player's troops are attacked during a turn
@@ -31,7 +31,7 @@ Each turn SHALL follow this pipeline: (1) **Window** — the action window is op
 
 #### Scenario: Income spawns after resolution
 - **WHEN** a turn resolves and a player is eligible for income
-- **THEN** the awarded troops are spawned at the player's capital after intent resolution and ownership updates, and those spawned troops are available to act only in the following turn
+- **THEN** the awarded troops are spawned at the player's current designated capital after intent resolution (and any applicable swap) and ownership updates, and those spawned troops are available to act only in the following turn
 
 ### Requirement: Per-troop action limit
 Each troop SHALL be eligible to perform at most one action per turn.

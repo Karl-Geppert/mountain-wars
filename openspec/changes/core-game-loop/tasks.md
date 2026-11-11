@@ -5,20 +5,20 @@
 
 ## 2. World generator
 
-- [ ] 2.1 Implement hex grid model with axial coordinates and coordinate-computable adjacency; verify unit tests cover the six neighbor offsets and grid bounds filtering
-- [ ] 2.2 Implement seeded terrain generation with configurable water ratio (default ~25%); verify a determinism test shows identical output for the same seed and parameters
-- [ ] 2.3 Implement capital placement on land with configurable min 25% / max 75% of map radius separation; verify unit tests reject placements that violate either bound
-- [ ] 2.4 Implement ford placement (single crossable water hex adjacent to land on opposite sides); verify unit tests check ford width and opposite-side land adjacency
+- [ ] 2.1 Implement hex grid model with axial coordinates, hexagonal map bounds of radius R centered at (0,0) (`max(|q|,|r|,|q+r|) <= R`), and coordinate-computable adjacency; verify unit tests cover the six neighbor offsets, in-bounds predicate, bounds filtering, and rejection of out-of-bounds references
+- [ ] 2.2 Implement seeded terrain generation with configurable size R and water ratio (default ~25%) within bounds; verify a determinism test shows identical output for the same seed and parameters
+- [ ] 2.3 Implement capital placement on land with configurable min 25% / max 75% of map radius R separation (from center/radius R); verify unit tests reject placements that violate either bound and ensure all capitals/content are in-bounds
+- [ ] 2.4 Implement ford placement (single crossable water hex adjacent to land on opposite sides) within bounds; verify unit tests check ford width and opposite-side land adjacency
 - [ ] 2.5 Implement reachability validation via land + ford hexes; verify a test rejects a world with an isolated capital and reports the unreachable capitals
 - [ ] 2.6 Implement JSON world definition output with both a standalone CLI and an in-server code path; verify the CLI writes a definition file the server can load
 
 ## 3. Persistence layer
 
-- [ ] 3.1 Create the PostgreSQL schema (worlds, matches, hexes, troops with stable match-scoped troop_id, pending actions/intents, turn deltas, entrenchment tenure per (hex, controlling player)) with idempotent migration scripts; verify migrations run cleanly twice in a row
-- [ ] 3.2 Implement bulk loading of world definitions at match start and initialize match state: bind joined players to slots/capitals in deterministic roster/slot order, place 3 troops per joined player at their bound capital with capital-only ownership/counters, revert unfilled-slot capitals to non-capital unowned hexes retaining underlying terrain, and initialize control tenure (including initial placement as turn 1 control); verify initial state matches the spec for full and partial rosters
-- [ ] 3.3 Implement windowed coordinate queries backed by a composite (q, r) index; verify a bounding-box query on a 1M-hex map returns only window hexes and does not load the full map into memory
+- [ ] 3.1 Create the PostgreSQL schema (worlds, matches, hexes, troops with stable match-scoped troop_id, pending actions/intents, turn deltas, entrenchment tenure per (hex, controlling player), designated capitals per (match, player)) with idempotent migration scripts; verify migrations run cleanly twice in a row
+- [ ] 3.2 Implement bulk loading of world definitions at match start and initialize match state: bind joined players to slots/capitals in deterministic roster/slot order, place 3 troops per joined player at their bound capital with capital-only ownership/counters, persist designated capitals, revert unfilled-slot capitals to non-capital unowned hexes retaining underlying terrain, and initialize control tenure (including initial placement as turn 1 control); verify initial state matches the spec for full and partial rosters
+- [ ] 3.3 Implement windowed coordinate queries backed by a composite (q, r) index; verify a bounding-box query on a 1M-hex map returns only in-bounds window hexes (including when the window extends beyond bounds) and does not load the full map into memory
 - [ ] 3.4 Implement transactional per-player owned-hex counters updated on every ownership change; verify a concurrency test keeps counters consistent under simultaneous updates
-- [ ] 3.5 Implement per-turn state delta persistence including entrenchment tenure updates/resets on control changes; verify a match resumes from the last persisted turn after a simulated server restart with no loss of ownership, troops (including troop_ids), tenure, or turn number
+- [ ] 3.5 Implement per-turn state delta persistence including entrenchment tenure updates/resets on control changes and designated-capital updates (2p mutual swap); verify a match resumes from the last persisted turn after a simulated server restart with no loss of ownership, troops (including troop_ids), tenure, designated capitals, or turn number
 
 ## 4. Turn engine
 
@@ -44,9 +44,9 @@
 
 ## 6. Economy and game modes
 
-- [ ] 6.1 Implement territory income in the pipeline's income step (1 troop per 3 occupied hexes, configurable, after intent resolution/ownership updates), capital spawning, and enemy-capital suspension; verify tests cover a 7-hex player receiving 2 troops (actionable next turn), a player with a captured capital receiving zero, and spawned troops not acting in the award turn
-- [ ] 6.2 Implement Sudden Death and Domination win conditions plus elimination (no troops and no hexes); verify tests end a match on capital capture and on last-player-standing
-- [ ] 6.3 Implement the draw condition for mutual annihilation and verify a simultaneous wipe ends the match with no winner
+- [ ] 6.1 Implement territory income in the pipeline's income step (1 troop per 3 occupied hexes, configurable, after intent resolution/ownership updates and any 2p mutual capital swap), capital spawning at current designated capital, and enemy-capital suspension (lifted on re-invade or vacate); verify tests cover a 7-hex player receiving 2 troops (actionable next turn), a captured/held capital yielding zero, suspension lifted when vacated, 2p mutual swap with normal income after swap, and spawned troops not acting in the award turn
+- [ ] 6.2 Implement Domination victory (v1, sudden_death TODO): capital capture as income denial (not instant win), 2-player mutual capital swap at end of step 2, elimination at 0 troops after income (respawn possible if eligible), and last-player-standing win; verify tests cover capture/hold/regain, 2p mutual swap, non-mutual no-swap, post-income elimination, respawn before elimination, and last-standing victory
+- [ ] 6.3 Implement draw on simultaneous total elimination/mutual annihilation (all remaining players 0 troops after income in same turn); verify a simultaneous wipe ends the match in a draw with no winner
 
 ## 7. Fog of war
 
@@ -56,7 +56,7 @@
 
 ## 8. API
 
-- [ ] 8.1 Implement the OpenAPI-documented REST endpoints: POST /matches, POST /matches/{match_id}/join, POST /matches/{match_id}/start, GET /matches, GET /matches/{match_id}, GET /matches/{match_id}/state, POST /matches/{match_id}/turn/actions, GET /matches/{match_id}/attacks, GET /matches/{match_id}/attacks/{attack_id}/dice, PUT /matches/{match_id}/attacks/{attack_id}/assignment, GET /matches/{match_id}/map/window; verify Schemathesis contract tests pass against the published OpenAPI document
+- [ ] 8.1 Implement the OpenAPI-documented REST endpoints: POST /matches, POST /matches/{match_id}/join, POST /matches/{match_id}/start, GET /matches, GET /matches/{match_id}, GET /matches/{match_id}/state, POST /matches/{match_id}/turn/actions, GET /matches/{match_id}/attacks, GET /matches/{match_id}/attacks/{attack_id}/dice, PUT /matches/{match_id}/attacks/{attack_id}/assignment, GET /matches/{match_id}/map/window, GET/POST /matches/{match_id}/spectator-token; verify Schemathesis contract tests pass against the published OpenAPI document (including `capital_player_id`, domination mode, bounds/window clipping, entrenchment fields)
 - [ ] 8.2 Implement per-bot authentication and authorization (per-match credentials, troop ownership by troop_id); verify a test rejects a player-A bot acting on a player-B troop and rejects cross-match credentials
 - [ ] 8.3 Implement bot registration (persistent bot_id and secret) and per-match credential issuance bound to (bot, match, slot); verify the same bot_id is reported across matches with distinct per-match credentials
 - [ ] 8.4 Implement POST /matches/{match_id}/join (LOBBY only, available slot, bind bot_id and return per-match credentials), POST /matches/{match_id}/start (creator-only, minimum 2 players), and lobby expiry to CANCELLED (default 24h); verify join/start rejections and expiry of stale lobbies
