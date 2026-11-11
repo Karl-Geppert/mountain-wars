@@ -5,12 +5,12 @@
 
 ## 2. World generator
 
-- [ ] 2.1 Implement hex grid model with axial coordinates, hexagonal map bounds of radius R centered at (0,0) (`max(|q|,|r|,|q+r|) <= R`), and coordinate-computable adjacency; verify unit tests cover the six neighbor offsets, in-bounds predicate, bounds filtering, and rejection of out-of-bounds references
-- [ ] 2.2 Implement seeded terrain generation with configurable size R and water ratio (default ~25%) within bounds; verify a determinism test shows identical output for the same seed and parameters
-- [ ] 2.3 Implement capital placement on land with configurable min 25% / max 75% of map radius R separation (from center/radius R); verify unit tests reject placements that violate either bound and ensure all capitals/content are in-bounds
-- [ ] 2.4 Implement ford placement (single crossable water hex adjacent to land on opposite sides) within bounds; verify unit tests check ford width and opposite-side land adjacency
-- [ ] 2.5 Implement reachability validation via land + ford hexes; verify a test rejects a world with an isolated capital and reports the unreachable capitals
-- [ ] 2.6 Implement JSON world definition output with both a standalone CLI and an in-server code path; verify the CLI writes a definition file the server can load
+- [x] 2.1 Implement hex grid model with axial coordinates, hexagonal map bounds of radius R centered at (0,0) (`max(|q|,|r|,|q+r|) <= R`), and coordinate-computable adjacency; verify unit tests cover the six neighbor offsets, in-bounds predicate, bounds filtering, and rejection of out-of-bounds references
+- [x] 2.2 Implement seeded terrain generation with configurable size R and water ratio (default ~25%) within bounds; verify a determinism test shows identical output for the same seed and parameters
+- [x] 2.3 Implement capital placement on land with configurable min 25% / max 75% of map radius R separation (from center/radius R); verify unit tests reject placements that violate either bound and ensure all capitals/content are in-bounds
+- [x] 2.4 Implement ford placement (single crossable water hex adjacent to land on opposite sides) within bounds; verify unit tests check ford width and opposite-side land adjacency
+- [x] 2.5 Implement reachability validation via land + ford hexes; verify a test rejects a world with an isolated capital and reports the unreachable capitals
+- [x] 2.6 Implement JSON world definition output with both a standalone CLI and an in-server code path; verify the CLI writes a definition file the server can load
 
 ## 3. Persistence layer
 

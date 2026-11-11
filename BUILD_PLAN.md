@@ -29,7 +29,7 @@ Incremental, testable build plan for `core-game-loop` (see `openspec/changes/cor
 ## Milestone checklist
 
 - [x] **M0** Scaffold & CI
-- [ ] **M1** World core (pure, deterministic)
+- [x] **M1** World core (pure, deterministic)
 - [ ] **M2** Persistence & map I/O
 - [ ] **M3** Match lifecycle & identity (walking skeleton)
 - [ ] **M4** Turn engine & basic actions
