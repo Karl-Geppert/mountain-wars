@@ -869,6 +869,126 @@ paths:
                   value:
                     error: { code: rate_limit, message: Spectator map window rate limit exceeded }
 
+  /matches/{match_id}/replay:
+    parameters:
+      - $ref: '#/components/parameters/MatchId'
+    get:
+      tags: [matches]
+      summary: Get deterministic match replay (public)
+      description: Publicly readable. Available for ACTIVE (snapshot through latest resolved turn) and FINISHED matches. Contains data sufficient to reconstruct every resolved turn deterministically.
+      security: []
+      responses:
+        '200':
+          description: Match replay
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReplayResponse'
+              examples:
+                finished:
+                  value:
+                    match_id: m_1001
+                    state: FINISHED
+                    result: win
+                    winner_player_id: p_1
+                    initial_seed: 12345
+                    world_definition_ref: world_def_abc
+                    turns:
+                      - turn: 1
+                        seed: 987654321
+                        actions:
+                          - { player_id: p_1, troop_id: t_p1_2, type: move, to: { q: 1, r: 0 } }
+                          - { player_id: p_2, troop_id: t_p2_1, type: defend }
+                        dice_results:
+                          - attack_id: atk_501
+                            attacker_dice: [{ index: 0, value: 6 }]
+                            defender_dice: [{ index: 0, value: 3 }]
+                            pairs: [{ attacker_index: 0, defender_index: 0 }]
+                      - turn: 2
+                        seed: 123456789
+                        actions: []
+                        dice_results: []
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                notFound:
+                  value:
+                    error: { code: not_found, message: Match not found }
+
+  /matches/{match_id}/bots/{bot_id}/stats:
+    parameters:
+      - $ref: '#/components/parameters/MatchId'
+      - $ref: '#/components/parameters/BotId'
+    get:
+      tags: [bots, matches]
+      summary: Get per-match bot stats (public)
+      description: Publicly readable statistics for a bot in an ACTIVE or FINISHED match.
+      security: []
+      responses:
+        '200':
+          description: Per-match bot stats
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchBotStats'
+              examples:
+                default:
+                  value:
+                    match_id: m_1001
+                    bot_id: bot_7f3a
+                    player_id: p_1
+                    actions_per_turn: [3, 2, 4]
+                    time_to_submit_percentiles_ms: { p50: 120, p95: 480, p99: 900 }
+                    timeout_count: 0
+                    combat_outcomes: { attacks_won: 2, attacks_lost: 1, defenses_won: 1, defenses_lost: 0 }
+                    result: win
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                notFound:
+                  value:
+                    error: { code: not_found, message: Match or bot not found }
+
+  /bots/{bot_id}/stats:
+    parameters:
+      - $ref: '#/components/parameters/BotId'
+    get:
+      tags: [bots]
+      summary: Get aggregate bot stats (public)
+      description: Publicly readable aggregate statistics across matches for self-improvement/comparison.
+      security: []
+      responses:
+        '200':
+          description: Aggregate bot stats
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AggregateBotStats'
+              examples:
+                default:
+                  value:
+                    bot_id: bot_7f3a
+                    matches_played: 12
+                    win_rate: 0.58
+                    per_match_trends:
+                      - { match_id: m_0998, result: loss, actions_per_turn_avg: 2.1, timeout_count: 1 }
+                      - { match_id: m_1001, result: win, actions_per_turn_avg: 3.0, timeout_count: 0 }
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                notFound:
+                  value:
+                    error: { code: not_found, message: Bot not found }
+
 components:
   securitySchemes:
     MatchToken:
@@ -891,6 +1011,11 @@ components:
     AttackId:
       in: path
       name: attack_id
+      required: true
+      schema: { type: string }
+    BotId:
+      in: path
+      name: bot_id
       required: true
       schema: { type: string }
 
@@ -1418,4 +1543,110 @@ components:
         status:
           type: string
           enum: [assigned]
+      additionalProperties: false
+
+    # --- Replay & Stats (public) ---
+    ReplayAction:
+      type: object
+      description: Recorded action/intent for a turn (shape may include player_id, troop_id, type, targets, and outcome metadata).
+      additionalProperties: true
+
+    ReplayDiceResult:
+      type: object
+      description: Recorded dice/combat resolution for a turn (attack/dice indices, values, pairings, outcomes as applicable).
+      additionalProperties: true
+
+    TurnReplay:
+      type: object
+      required: [turn, seed, actions, dice_results]
+      properties:
+        turn: { type: integer }
+        seed:
+          description: Per-turn RNG seed.
+          type: ['integer', 'string']
+        actions:
+          type: array
+          items: { $ref: '#/components/schemas/ReplayAction' }
+        dice_results:
+          type: array
+          items: { $ref: '#/components/schemas/ReplayDiceResult' }
+      additionalProperties: false
+
+    ReplayResponse:
+      type: object
+      required: [match_id, state, result, initial_seed, world_definition_ref, turns]
+      properties:
+        match_id: { type: string }
+        state: { $ref: '#/components/schemas/MatchState' }
+        result:
+          type: string
+          enum: [win, draw, cancelled, in_progress]
+        winner_player_id:
+          type: ['string', 'null']
+        initial_seed:
+          description: Initial match/RNG seed.
+          type: ['integer', 'string']
+        world_definition_ref:
+          type: string
+          description: Reference to the world definition used by the match.
+        turns:
+          type: array
+          items: { $ref: '#/components/schemas/TurnReplay' }
+          description: Resolved turns in order (ACTIVE replays include turns resolved so far).
+      additionalProperties: false
+
+    TimeToSubmitPercentiles:
+      type: object
+      properties:
+        p50: { type: number }
+        p95: { type: number }
+        p99: { type: number }
+      additionalProperties: true
+
+    CombatOutcomes:
+      type: object
+      properties:
+        attacks_won: { type: integer }
+        attacks_lost: { type: integer }
+        defenses_won: { type: integer }
+        defenses_lost: { type: integer }
+      additionalProperties: true
+
+    MatchBotStats:
+      type: object
+      required: [match_id, bot_id, actions_per_turn, time_to_submit_percentiles_ms, timeout_count, combat_outcomes, result]
+      properties:
+        match_id: { type: string }
+        bot_id: { type: string }
+        player_id: { type: string }
+        actions_per_turn:
+          type: array
+          items: { type: integer }
+        time_to_submit_percentiles_ms: { $ref: '#/components/schemas/TimeToSubmitPercentiles' }
+        timeout_count: { type: integer }
+        combat_outcomes: { $ref: '#/components/schemas/CombatOutcomes' }
+        result:
+          type: string
+          description: Match result for this bot (e.g. win, loss, draw, in_progress).
+      additionalProperties: false
+
+    AggregateBotMatchTrend:
+      type: object
+      properties:
+        match_id: { type: string }
+        result: { type: string }
+        actions_per_turn_avg: { type: number }
+        timeout_count: { type: integer }
+      additionalProperties: true
+
+    AggregateBotStats:
+      type: object
+      required: [bot_id, matches_played, win_rate, per_match_trends]
+      properties:
+        bot_id: { type: string }
+        matches_played: { type: integer }
+        win_rate: { type: number }
+        per_match_trends:
+          type: array
+          items: { $ref: '#/components/schemas/AggregateBotMatchTrend' }
       additionalProperties: false

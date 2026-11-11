@@ -103,6 +103,8 @@ Greenfield game server (see proposal.md — Why). The design must satisfy the no
 
 **35. Rate limits and spectator window bounds (#8, v1 defaults, tunable).** Per-turn action cap = **troops controlled** (1 per troop; `pass` free). Bot turn-interaction requests rate-limited **10 req/s sustained, burst 20** per **match credential** (`429 rate_limit`). Spectator `GET /map/window`: clients SHOULD poll **>= 30s**; rate-limited **1 req/30s sustained, burst 2** per **(spectator token, client IP)**; server enforces configurable **max in-bounds hexes per request** (v1 default **25,000**) counted over bbox ∩ map bounds, rejecting over-limit with `400 bad_request` (clients tile/aggregate). All explicit v1 defaults, tunable.
 
+**36. Turn-history and seed surfacing (#10).** `GET /state` exposes `last_turn_seed` (previous resolved turn) for in-band audit. Full deterministic history via **`GET /matches/{match_id}/replay`** (initial seed, world def ref, per-turn actions, dice results, winner/result) — **publicly readable**, available for **ACTIVE and FINISHED** (ACTIVE = snapshot through latest resolved turn). Bot improvement via publicly readable **`GET /matches/{match_id}/bots/{bot_id}/stats`** (ACTIVE/FINISHED) and **`GET /bots/{bot_id}/stats`** (aggregate). No additional per-turn history endpoint in v1.
+
 ## Risks / Trade-offs
 
 - [30s window may be tight for bots with many troops] → Mitigation: rate limits are configurable; timeout metrics will show real bot behavior; window length is a match parameter

@@ -77,6 +77,17 @@ Each match SHALL have a per-match spectator token scoped to the match_id, usable
 - **WHEN** a non-creator or a spectator credential attempts to mint, retrieve, or rotate the spectator token
 - **THEN** the server rejects the request with an authorization error
 
+### Requirement: Replay and bot stats endpoints
+The server SHALL expose publicly readable endpoints: GET /matches/{match_id}/replay (initial seed, world definition reference, per-turn actions, dice results, winner/result; available for ACTIVE and FINISHED, ACTIVE returns snapshot through latest resolved turn), GET /matches/{match_id}/bots/{bot_id}/stats (per-match stats for ACTIVE or FINISHED), and GET /bots/{bot_id}/stats (aggregate stats across matches). These endpoints require no bot or spectator credential.
+
+#### Scenario: Fetch replay
+- **WHEN** a client fetches GET /matches/{match_id}/replay for an ACTIVE or FINISHED match
+- **THEN** the response contains data sufficient to reconstruct every resolved turn deterministically
+
+#### Scenario: Fetch public bot stats
+- **WHEN** a client fetches per-match or aggregate bot stats
+- **THEN** the server returns the stats without requiring credentials
+
 ### Requirement: Bot registration and identity
 A bot SHALL register once to obtain a persistent bot_id and secret. Per-match credentials SHALL be issued for a specific (bot, match, player slot) so a bot's identity is stable across matches while access remains scoped to the match.
 

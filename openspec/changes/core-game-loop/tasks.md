@@ -56,7 +56,7 @@
 
 ## 8. API
 
-- [ ] 8.1 Implement the OpenAPI-documented REST endpoints: POST /matches, POST /matches/{match_id}/join, POST /matches/{match_id}/start, GET /matches, GET /matches/{match_id}, GET /matches/{match_id}/state, POST /matches/{match_id}/turn/actions, GET /matches/{match_id}/attacks, GET /matches/{match_id}/attacks/{attack_id}/dice, PUT /matches/{match_id}/attacks/{attack_id}/assignment, GET /matches/{match_id}/map/window, GET/POST /matches/{match_id}/spectator-token; verify Schemathesis contract tests pass against the published OpenAPI document (including `capital_player_id`, domination mode, bounds/window clipping, entrenchment fields)
+- [ ] 8.1 Implement the OpenAPI-documented REST endpoints: POST /matches, POST /matches/{match_id}/join, POST /matches/{match_id}/start, GET /matches, GET /matches/{match_id}, GET /matches/{match_id}/state, POST /matches/{match_id}/turn/actions, GET /matches/{match_id}/attacks, GET /matches/{match_id}/attacks/{attack_id}/dice, PUT /matches/{match_id}/attacks/{attack_id}/assignment, GET /matches/{match_id}/map/window, GET/POST /matches/{match_id}/spectator-token, GET /matches/{match_id}/replay, GET /matches/{match_id}/bots/{bot_id}/stats, GET /bots/{bot_id}/stats; verify Schemathesis contract tests pass against the published OpenAPI document (including `capital_player_id`, domination mode, bounds/window clipping, entrenchment fields)
 - [ ] 8.2 Implement per-bot authentication and authorization (per-match credentials, troop ownership by troop_id); verify a test rejects a player-A bot acting on a player-B troop and rejects cross-match credentials
 - [ ] 8.3 Implement bot registration (persistent bot_id and secret) and per-match credential issuance bound to (bot, match, slot); verify the same bot_id is reported across matches with distinct per-match credentials
 - [ ] 8.4 Implement POST /matches/{match_id}/join (LOBBY only, available slot, bind bot_id and return per-match credentials), POST /matches/{match_id}/start (creator-only, minimum 2 players), and lobby expiry to CANCELLED (default 24h); verify join/start rejections and expiry of stale lobbies
@@ -77,9 +77,9 @@
 - [ ] 11.2 Implement structured logging and alert rules (turn-resolution failures, downtime); verify an alert test fires on a simulated resolution failure
 - [ ] 11.3 Implement correlated structured logs (request_id on every line; match_id and turn on game lines) and verify all log lines for a failing turn share correlation IDs
 - [ ] 11.4 Implement SLO metrics (resolution punctuality within 5s of deadline, API p99 under 500ms, uptime) with multi-window burn-rate alerts and verify an alert fires on a simulated burn-rate breach
-- [ ] 11.5 Implement GET /matches/{match_id}/replay (initial seed, world definition reference, per-turn actions, dice results, winner) and verify a replay reconstructs the match deterministically
-- [ ] 11.6 Implement GET /matches/{match_id}/bots/{bot_id}/stats (actions per turn, time-to-submit percentiles, timeout count, combat outcomes, result) and verify stats for both an active and a finished match
-- [ ] 11.7 Implement GET /bots/{bot_id}/stats (matches played, win rate, per-match performance trends) and verify the aggregate view supports comparing bot versions
+- [ ] 11.5 Implement publicly readable GET /matches/{match_id}/replay (initial seed, world definition reference, per-turn actions, dice results, winner/result), available for ACTIVE and FINISHED (ACTIVE snapshot through latest resolved turn), and verify a replay reconstructs the match deterministically
+- [ ] 11.6 Implement publicly readable GET /matches/{match_id}/bots/{bot_id}/stats (actions per turn, time-to-submit distribution/percentiles, timeout count, combat outcomes, result) and verify stats for both an ACTIVE and a FINISHED match
+- [ ] 11.7 Implement publicly readable GET /bots/{bot_id}/stats (matches played, win rate, per-match performance trends) and verify the aggregate view supports comparing bot versions
 
 ## 12. Change-1 test battery
 

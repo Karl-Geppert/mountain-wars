@@ -19,18 +19,18 @@ The server SHALL expose SLO metrics for turn-resolution punctuality (resolution 
 - **THEN** an alert fires naming the SLO, the burn rate, and the affected matches
 
 ### Requirement: Match replay export
-The server SHALL export a complete match replay via GET /matches/{match_id}/replay containing the initial seed, the world definition reference, per-turn actions, dice results, and the winner.
+The server SHALL export a complete match replay via GET /matches/{match_id}/replay containing the initial seed, the world definition reference, per-turn actions, dice results, and the winner/result. The replay endpoint SHALL be **publicly readable** (no bot or spectator credential required) and available for **ACTIVE and FINISHED** matches (for ACTIVE, a snapshot through the latest resolved turn).
 
 #### Scenario: Replay a match
-- **WHEN** a client fetches the replay of a finished match
-- **THEN** the replay is sufficient to reconstruct every turn deterministically from the seed
+- **WHEN** a client fetches the replay of an ACTIVE or FINISHED match
+- **THEN** the replay is sufficient to reconstruct every resolved turn deterministically from the seed (ACTIVE replays include turns resolved so far)
 
 ### Requirement: Per-bot per-match stats
-The server SHALL expose publicly readable statistics for a bot in an active or finished match via GET /matches/{match_id}/bots/{bot_id}/stats, including actions per turn, time-to-submit distribution, timeout count, combat outcomes, and the match result.
+The server SHALL expose publicly readable statistics for a bot in an ACTIVE or FINISHED match via GET /matches/{match_id}/bots/{bot_id}/stats, including actions per turn, time-to-submit distribution, timeout count, combat outcomes, and the match result.
 
 #### Scenario: Bot author reviews a match
 - **WHEN** a bot author fetches their bot's stats for a match
-- **THEN** the response includes actions-per-turn, time-to-submit percentiles, timeout count, attacks won and lost, and the win/loss result
+- **THEN** the response includes actions-per-turn, time-to-submit percentiles, timeout count, attacks won and lost, and the win/loss/draw result
 
 ### Requirement: Aggregate bot stats
 The server SHALL expose publicly readable aggregate statistics for a bot across matches via GET /bots/{bot_id}/stats, including matches played, win rate, and per-match performance trends, so bot authors can compare bot versions over time.
