@@ -99,6 +99,8 @@ Greenfield game server (see proposal.md — Why). The design must satisfy the no
 
 **33. Non-capital city terrain (6A).** `city` terrain hexes that are not a current designated capital (including reverted unfilled-slot former capitals) have **no special gameplay effect in v1** — purely decorative/ordinary passable territory treated like land for movement, combat, visibility, and territory income. Capital-specific effects apply only via `capital_player_id`.
 
+**34. Simultaneous intent conflicts (#7).** Intents validated vs start-of-turn and resolved simultaneously from start-of-turn positions; action classification (move/merge/attack) is based on start-of-turn destination state. **Friendly converging moves/merges** to the same passable hex succeed if individually valid/applicable. **Head-on swaps/exchanges** are allowed. **Retreat is valid only into a hex occupied by friendly troops** (world rule); if that condition is not satisfied at resolution (e.g. friendlies vacate), the retreat **fails and the troop holds position** (5A) — no retreat into empty/contested hexes to avoid edge-case complexity. Other inapplicable accepted intents fall back to hold.
+
 ## Risks / Trade-offs
 
 - [30s window may be tight for bots with many troops] → Mitigation: rate limits are configurable; timeout metrics will show real bot behavior; window length is a match parameter
