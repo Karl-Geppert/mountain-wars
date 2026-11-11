@@ -3,7 +3,19 @@
 Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). This log records implemented milestones, notable changes, and verification notes.
 
 ## [Unreleased]
-- Next: **M3 — Match lifecycle & identity (walking skeleton)** (`tasks.md` 14.1–14.6, 8.2–8.4, 4.1 minimal).
+
+### M3 — Match lifecycle & identity (in progress, `777a0b9`)
+**Scope:** `core-game-loop/tasks.md` 14.1–14.6, 8.2–8.4, 4.1 (minimal)
+
+**Delivered (skeleton):**
+- **Schema:** migration `002_match_identity.sql` for `bots`, `match_players` (roster/slots, per-match credentials bound to bot/match/slot), and match lifecycle/metadata columns (lobby expiry, creator, world spec/definition, roster freeze).
+- **Services (`services/matches.py`, `services/ids.py`):** bot registration, match create (world seed/definition validation, starting-troops bounds), list/get, join (LOBBY, deterministic slot assignment), start (creator-only, >=2 joined, partial-start 2b-revert via M2 init, bulk load, turn 1/deadline), per-match token auth/cross-match rejection, lobby expiry to CANCELLED, minimal `GET /state` (own troops, adjacency-based visible hexes with capital designation).
+- **API:** `/bots/register`, `/matches`, `/matches/{match_id}`, `/matches/{match_id}/join`, `/matches/{match_id}/start`, `/matches/{match_id}/state` wired into FastAPI with service-error mapping.
+- **Tests:** DB-backed integration tests `tests/test_db_matches_m3.py` (create/join/start initial state incl. partial roster, auth/cross-match rejection, lobby/join/start rules, expiry).
+
+**Verification:** `ruff`/`mypy` clean; `pytest` passes (DB tests skipped without configured Postgres; run M3 tests with `MOUNTAIN_WARS_TEST_DATABASE_URL`).
+
+**Remaining in M3 scope:** `14.4` (ensure match_id/composite indexes/match-filtered queries across all persistence as it expands), `14.5` (metrics/rate-limit keys labeled by match_id), `14.7` (two concurrent matches e2e), `8.2` (troop-ownership enforcement on actions), full `4.1` turn lifecycle/resolution/early resolve. Also `8.1` endpoints/contract tests beyond subset.
 
 ## M2 — Persistence & map I/O (`54c8ac0`)
 **Scope:** `core-game-loop/tasks.md` 3.1–3.5
