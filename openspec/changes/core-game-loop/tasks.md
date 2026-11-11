@@ -23,7 +23,7 @@
 ## 4. Turn engine
 
 - [ ] 4.1 Implement turn lifecycle with configurable window (default 30s), deadline resolution, and early resolution when all players pass, following the pipeline: Window → resolve intents (simultaneous from start-of-turn) → income → win check/advance; verify integration tests cover deadline and early-resolution paths
-- [ ] 4.2 Implement action intake enforcing one action per troop per turn (by troop_id) plus per-bot rate limiting and a per-turn action cap; verify tests reject a troop's second action and excess-rate submissions
+- [ ] 4.2 Implement action intake enforcing one action per troop per turn (by troop_id) plus per-bot rate limiting and a per-turn action cap (troops controlled); apply v1 default rate limit 10 req/s sustained, burst 20 per match credential for bot turn-interaction endpoints; verify tests reject a troop's second action and excess-rate submissions (`429 rate_limit`)
 - [ ] 4.3 Implement action/intent validation against start-of-turn state for move (adjacent land/ford; enemy target declares attack; friendly target is valid merge), defend, retreat (adjacent friendly-occupied hex only, including at resolution), and look; classify move/merge/attack by start-of-turn destination; verify invalid targets rejected with invalid-action errors, intents invalidated at resolution hold position, friendly converging merges succeed, and head-on swaps resolve successfully
 - [ ] 4.4 Implement per-turn seeded RNG and post-turn seed disclosure; verify a test reproduces every die of a resolved turn from the disclosed seed
 - [ ] 4.5 Implement the pass action and inactive-player defaults (hold position, repel unassigned attacks); verify early resolution and AFK behavior with tests
@@ -64,8 +64,8 @@
 
 ## 9. War-room viewer
 
-- [ ] 9.1 Implement the web viewer (canvas or SVG hex map) polling GET /map/window after each turn; verify a manual check shows ownership and troop updates within one turn of resolution
-- [ ] 9.2 Implement viewport culling and zoom-level aggregation; verify a test renders a 1M-hex map zoomed out as aggregated regions while fetching only the visible window
+- [ ] 9.1 Implement the web viewer (canvas or SVG hex map) polling GET /map/window (>=30s, respecting rate limits) after each turn; verify a manual check shows ownership and troop updates within one turn of resolution
+- [ ] 9.2 Implement viewport culling and zoom-level aggregation; enforce/configure max in-bounds hexes per window request (v1 default 25,000) with tiling for larger views; verify a test renders a 1M-hex map zoomed out as aggregated/tiled regions while fetching only compliant windows
 
 ## 10. Reference bot
 

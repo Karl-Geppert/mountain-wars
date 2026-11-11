@@ -71,11 +71,11 @@ A hex SHALL be permitted to hold any number of troops from a single player.
 - **THEN** all of them occupy the hex together
 
 ### Requirement: Rate limiting
-The server SHALL rate-limit action submissions per bot and SHALL cap total actions per turn at the number of troops the player controls.
+The server SHALL rate-limit action submissions per bot and SHALL cap total actions per turn at the number of troops the player controls (one action per troop; `pass` does not consume a troop action). v1 default (tunable): **10 requests/second sustained, burst 20** per match credential, scoped to bot turn-interaction endpoints.
 
 #### Scenario: Rate limit exceeded
 - **WHEN** a bot submits actions faster than the configured per-bot rate limit
-- **THEN** the server rejects excess submissions with a rate-limit error and the bot MAY retry within the window
+- **THEN** the server rejects excess submissions with a `429 rate_limit` error and the bot MAY retry within the window
 
 ### Requirement: Pass action
 A player may pass, declaring they have no further actions for the current turn; passing SHALL NOT consume any troop's action.

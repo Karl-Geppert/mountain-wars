@@ -44,15 +44,23 @@ Moving a troop into an enemy-occupied hex SHALL declare an attack and form a ser
 - **THEN** the server records all three steps and resolves the attack at turn end
 
 ### Requirement: War-room map window endpoint
-The war-room SHALL fetch map slices via GET /matches/{match_id}/map/window with bounding-box parameters, returning terrain and occupancy for the requested window only. A requested window MAY extend beyond map bounds; the response SHALL include only in-bounds hexes. Access to the map window endpoint SHALL require a **privileged spectator credential** (separate from per-match bot credentials). Hex data MAY include entrenchment status for the controlling player where applicable.
+The war-room SHALL fetch map slices via GET /matches/{match_id}/map/window with bounding-box parameters, returning terrain and occupancy for the requested window only. A requested window MAY extend beyond map bounds; the response SHALL include only in-bounds hexes. The server SHALL enforce a configurable maximum number of in-bounds hexes per request (v1 default **25,000**, tunable); requests exceeding the limit SHALL be rejected with a `400 bad_request` error. Clients SHOULD poll no faster than once per 30s (aligned to turn length). The endpoint SHALL be rate-limited per **(spectator token, client IP)** (v1 default **1 request/30s sustained, burst 2**, tunable), returning `429 rate_limit` when exceeded. Access SHALL require a **privileged spectator credential** (separate from per-match bot credentials). Hex data MAY include entrenchment status and `capital_player_id` for the controlling player where applicable.
 
 #### Scenario: Viewport query
-- **WHEN** a privileged spectator requests a coordinate window
-- **THEN** the response contains only in-bounds hexes within that window and includes full occupancy detail for the god view (including entrenchment status when applicable)
+- **WHEN** a privileged spectator requests a coordinate window within limits
+- **THEN** the response contains only in-bounds hexes within that window and includes full occupancy detail for the god view (including entrenchment/capital status when applicable)
 
 #### Scenario: Window beyond bounds
 - **WHEN** a requested window extends beyond the map bounds
 - **THEN** the response includes only the in-bounds hexes that fall within the window (no out-of-bounds hexes)
+
+#### Scenario: Window exceeds max hexes
+- **WHEN** a requested window contains more in-bounds hexes than the configured maximum
+- **THEN** the server rejects the request with a `400 bad_request` error indicating the window is too large
+
+#### Scenario: Spectator rate limit exceeded
+- **WHEN** spectator map-window requests exceed the configured rate for a (spectator token, client IP)
+- **THEN** the server rejects excess requests with a `429 rate_limit` error
 
 ### Requirement: Spectator token management (Policy A)
 Each match SHALL have a per-match spectator token scoped to the match_id, usable only for spectator/god-view access (not for mutating or bot endpoints). The match creator SHALL be able to mint, retrieve, and rotate the spectator token at any time from LOBBY through match end via a creator-only endpoint authenticated with the creator's per-match credential.

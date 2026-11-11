@@ -780,7 +780,7 @@ paths:
     get:
       tags: [war-room]
       summary: Fetch a map window (terrain and occupancy, god view)
-      description: Bounding-box slice over axial coords; windows may extend beyond map bounds and responses include only in-bounds hexes. Requires a spectator/privileged token (separate from per-match bot credentials).
+      description: Bounding-box slice over axial coords; windows may extend beyond map bounds and responses include only in-bounds hexes. Enforces configurable max in-bounds hexes per request (v1 default 25,000). Clients SHOULD poll >= 30s. Rate-limited 1 req/30s sustained, burst 2 per (spectator token, client IP). Requires a spectator/privileged token (separate from per-match bot credentials).
       security:
         - SpectatorToken: []
       responses:
@@ -816,14 +816,17 @@ paths:
                           - { player_id: p_2, count: 3, troop_ids: [t_p2_1, t_p2_2, t_p2_3] }
                         entrenched: false
         '400':
-          description: Bad request
+          description: Bad request (invalid bounds or window exceeds max hexes)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
               examples:
-                badRequest:
+                invalidBounds:
                   value:
                     error: { code: bad_request, message: Invalid window bounds }
+                tooLarge:
+                  value:
+                    error: { code: bad_request, message: Requested window exceeds maximum hexes (25000) }
         '401':
           description: Missing or invalid spectator credentials
           content:
@@ -851,6 +854,15 @@ paths:
                 notFound:
                   value:
                     error: { code: not_found, message: Match not found }
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                rateLimited:
+                  value:
+                    error: { code: rate_limit, message: Spectator map window rate limit exceeded }
 
 components:
   securitySchemes:

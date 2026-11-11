@@ -101,6 +101,8 @@ Greenfield game server (see proposal.md — Why). The design must satisfy the no
 
 **34. Simultaneous intent conflicts (#7).** Intents validated vs start-of-turn and resolved simultaneously from start-of-turn positions; action classification (move/merge/attack) is based on start-of-turn destination state. **Friendly converging moves/merges** to the same passable hex succeed if individually valid/applicable. **Head-on swaps/exchanges** are allowed. **Retreat is valid only into a hex occupied by friendly troops** (world rule); if that condition is not satisfied at resolution (e.g. friendlies vacate), the retreat **fails and the troop holds position** (5A) — no retreat into empty/contested hexes to avoid edge-case complexity. Other inapplicable accepted intents fall back to hold.
 
+**35. Rate limits and spectator window bounds (#8, v1 defaults, tunable).** Per-turn action cap = **troops controlled** (1 per troop; `pass` free). Bot turn-interaction requests rate-limited **10 req/s sustained, burst 20** per **match credential** (`429 rate_limit`). Spectator `GET /map/window`: clients SHOULD poll **>= 30s**; rate-limited **1 req/30s sustained, burst 2** per **(spectator token, client IP)**; server enforces configurable **max in-bounds hexes per request** (v1 default **25,000**) counted over bbox ∩ map bounds, rejecting over-limit with `400 bad_request` (clients tile/aggregate). All explicit v1 defaults, tunable.
+
 ## Risks / Trade-offs
 
 - [30s window may be tight for bots with many troops] → Mitigation: rate limits are configurable; timeout metrics will show real bot behavior; window length is a match parameter
@@ -118,8 +120,6 @@ Greenfield — no migration. Deploy order: schema migration scripts run at servi
 ## Open Questions
 
 - Spectator token distribution UX & safeguards (Policy A chosen: creator-minted per match, lobby→end; remaining: retrieval/rotation UX, whether to warn/restrict participant misuse, optional non-participant/delayed modes for competitive play)
-- Rate-limit defaults per bot and for spectator map-window requests (proposed: a few actions/second; tune after bot tournaments/load tests)
-- Max map-window size / max hexes per request and recommended poll interval for spectators
 - **Future/TODO:** `sudden_death` instant capital-capture-win mode variant
 - **Future/TODO:** multi-player/cycle mutual capital-swap rules (v1 defines 2-player symmetric swap only)
 - **Future/TODO:** single-pass N-way contest mechanic (pairwise sequential chosen for v1; design TBD)
