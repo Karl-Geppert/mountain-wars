@@ -120,6 +120,7 @@ Greenfield — no migration. Deploy order: schema migration scripts run at servi
 ## Open Questions
 
 - Spectator token distribution UX & safeguards (Policy A chosen: creator-minted per match, lobby→end; remaining: retrieval/rotation UX, whether to warn/restrict participant misuse, optional non-participant/delayed modes for competitive play)
+- **Future/TODO (backlog):** server-side rendered full-map/overview image for war-room/projector (special case). Consider per-turn cached `(match_id, turn)` render, aggregated/LOD (not per-hex at 1M scale) to respect no-full-map-load, fixed projector-friendly resolution/format (e.g. PNG/WebP), spectator-auth + strict rate/cache headers, and map-size/threshold limits; separate from `/map/window`.
 - **Future/TODO:** `sudden_death` instant capital-capture-win mode variant
 - **Future/TODO:** multi-player/cycle mutual capital-swap rules (v1 defines 2-player symmetric swap only)
 - **Future/TODO:** single-pass N-way contest mechanic (pairwise sequential chosen for v1; design TBD)
