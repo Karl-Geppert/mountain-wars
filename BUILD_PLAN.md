@@ -30,7 +30,7 @@ Incremental, testable build plan for `core-game-loop` (see `openspec/changes/cor
 
 - [x] **M0** Scaffold & CI
 - [x] **M1** World core (pure, deterministic)
-- [ ] **M2** Persistence & map I/O
+- [x] **M2** Persistence & map I/O
 - [ ] **M3** Match lifecycle & identity (walking skeleton)
 - [ ] **M4** Turn engine & basic actions
 - [ ] **M5** Combat & dice protocol

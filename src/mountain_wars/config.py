@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     host: str = "0.0.0.0"
     port: int = 8000
+    database_url: str | None = None
+    test_database_url: str | None = None
 
 
 @lru_cache(maxsize=1)
