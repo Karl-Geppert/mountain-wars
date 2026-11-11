@@ -1,7 +1,7 @@
 ## 1. Project scaffolding
 
-- [ ] 1.1 Create Python project skeleton (pyproject.toml, FastAPI app, config module, structured logging) and verify the app starts and a smoke test passes via `pytest`
-- [ ] 1.2 Set up CI pipeline (lint, type check, test) and verify it runs on commit
+- [x] 1.1 Create Python project skeleton (pyproject.toml, FastAPI app, config module, structured logging) and verify the app starts and a smoke test passes via `pytest`
+- [x] 1.2 Set up CI pipeline (lint, type check, test) and verify it runs on commit
 
 ## 2. World generator
 
