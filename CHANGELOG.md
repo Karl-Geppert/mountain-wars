@@ -24,6 +24,7 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 - **Schema:** migration `003_turn_engine.sql` (turn window/seed fields, `turn_actions` log).
 - **Services/API:** `services/turns.py` and `POST /matches/{match_id}/turn/actions` for action intake with per-troop/ownership checks, basic validation against start-of-turn state (look/defend/move/retreat adjacency & passability, retreat-to-friendly), pass handling, and intent/action recording.
 - **Match start/state:** start now sets turn window timestamps (`window_started_at`/`window_ends_at`) and a deterministic `current_turn_seed`; `GET /state` exposes current-turn deadline/seed context and returns sliced visible hexes with adjacency visibility, same-turn look distance-2 scouting, terrain/ownership/capital info, and visible occupants (own troop IDs; enemy troop IDs hidden).
+- **Tests:** added `tests/test_db_turns_m4.py` covering basic action intake/ownership enforcement, look visibility in state, and duplicate-action rejection.
 - **Docs:** README updated to reflect M2 completion, M3 in progress, and local run notes.
 
 **Verification:** `ruff`/`mypy` clean; `pytest` passes; DB-marked tests pass with `MOUNTAIN_WARS_TEST_DATABASE_URL` configured (including optional `MW_TEST_1M=1` window check run separately).
