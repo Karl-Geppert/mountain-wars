@@ -2,7 +2,7 @@
 
 Mountain Wars is a **server-authoritative, online multiplayer strategy game** (Risk-like) played on a **hex grid** with **fog of war**. Players and bots (any language) interact via a **REST/OpenAPI** API. The server runs timed turns, resolves actions and combat, and is the sole source of truth (including dice).
 
-> **Status:** implementation in progress (incremental, test-gated). Core-game-loop specs and draft contract are under `openspec/changes/core-game-loop/`; **M0 (scaffold/CI)** and **M1 (world core)** are complete. See [`BUILD_PLAN.md`](BUILD_PLAN.md) and [`openspec/changes/core-game-loop/tasks.md`](openspec/changes/core-game-loop/tasks.md).
+> **Status:** implementation in progress (incremental, test-gated). Core-game-loop specs and draft contract are under `openspec/changes/core-game-loop/`. **M0 (scaffold/CI)**, **M1 (world core)**, and **M2 (persistence & map I/O)** are complete; **M3 (match lifecycle & identity)** is in progress (skeleton). See [`BUILD_PLAN.md`](BUILD_PLAN.md), [`CHANGELOG.md`](CHANGELOG.md), and [`openspec/changes/core-game-loop/tasks.md`](openspec/changes/core-game-loop/tasks.md).
 
 ## Vision & key principles
 
@@ -34,6 +34,7 @@ Mountain Wars is a **server-authoritative, online multiplayer strategy game** (R
 .
 ├─ README.md
 ├─ BUILD_PLAN.md                      # Incremental milestones (M0–M10) and testing cadence
+├─ CHANGELOG.md                       # Implemented milestones and verification notes
 ├─ docs/                              # Bot authoring and observability/ops playbooks (WIP)
 ├─ src/mountain_wars/                 # Server implementation (in progress)
 ├─ tests/                             # Automated tests
@@ -69,6 +70,12 @@ python -m pip install -e ".[dev]"
 python -m ruff check .
 python -m mypy src tests
 python -m pytest
+```
+
+Run the API server (requires `MOUNTAIN_WARS_DATABASE_URL` / `database_url` configured and migrations applied for DB-backed endpoints):
+
+```bash
+python -m uvicorn mountain_wars.main:app --reload
 ```
 
 Generate a world definition (M1 CLI):
