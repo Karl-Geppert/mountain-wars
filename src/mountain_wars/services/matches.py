@@ -19,7 +19,7 @@ from mountain_wars.services.ids import (
     new_match_token,
     player_id_for_slot,
 )
-from mountain_wars.world.coords import AxialCoord, in_bounds, in_bounds_neighbors
+from mountain_wars.world.coords import AxialCoord, hex_distance, in_bounds, in_bounds_neighbors
 from mountain_wars.world.definition import loads_definition
 from mountain_wars.world.generator import generate_world
 from mountain_wars.world.model import WorldDefinition
@@ -390,15 +390,24 @@ def start_match(conn: psycopg.Connection, match_id: UUID, auth: AuthContext) -> 
         row = cur.fetchone()
         tlen = int(row[0]) if row else 30
         deadline = now + timedelta(seconds=tlen)
+        # deterministic per-turn seed derived from initial seed and turn number
+        initial_seed = int(world.seed)
+        current_turn_seed = (initial_seed * 1_000_003 + 1) & 0x7FFFFFFFFFFFFFFF
         conn.execute(
             """
             UPDATE matches
-            SET state='ACTIVE', roster_frozen=TRUE, started_at=%s, updated_at=%s
+            SET state='ACTIVE',
+                roster_frozen=TRUE,
+                started_at=%s,
+                updated_at=%s,
+                window_started_at=%s,
+                window_ends_at=%s,
+                current_turn_seed=%s,
+                initial_seed=COALESCE(initial_seed, %s)
             WHERE match_id=%s
             """,
-            (now, now, match_id),
+            (now, now, now, deadline, current_turn_seed, initial_seed, match_id),
         )
-        # Deadline computed deterministically from started_at/turn_length (minimal M3).
     match = get_match(conn, match_id)
     return {
         "match_id": str(match_id),
@@ -414,7 +423,7 @@ def _match_deadline(conn: psycopg.Connection, match_id: UUID) -> str | None:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
-            SELECT started_at, turn_length_seconds, turn_number, state
+            SELECT started_at, turn_length_seconds, turn_number, state, window_ends_at
             FROM matches
             WHERE match_id = %s
             """,
@@ -423,11 +432,11 @@ def _match_deadline(conn: psycopg.Connection, match_id: UUID) -> str | None:
         m = cur.fetchone()
     if not m or m["state"] != "ACTIVE" or not m.get("started_at"):
         return None
-    # minimal: per-turn fixed from start (sufficient for M3 skeleton)
+    if m.get("window_ends_at"):
+        return m["window_ends_at"].isoformat()
     base = m["started_at"]
     turn = int(m.get("turn_number") or 1)
     tlen = int(m.get("turn_length_seconds") or 30)
-    # first turn starts at started_at
     dl = base + timedelta(seconds=tlen * turn)
     return dl.isoformat()
 
@@ -438,6 +447,7 @@ def get_state(conn: psycopg.Connection, match_id: UUID, auth: AuthContext) -> di
         m = cur.fetchone()
         if not m:
             raise ServiceError(404, "not_found", "Match not found")
+        turn = int(m.get("turn_number") or 0)
         # own troops
         cur.execute(
             "SELECT troop_id, q, r FROM troops WHERE match_id = %s AND slot = %s AND alive = TRUE",
@@ -449,24 +459,53 @@ def get_state(conn: psycopg.Connection, match_id: UUID, auth: AuthContext) -> di
             for r in troop_rows
         ]
         troop_hexes = {AxialCoord(int(r["q"]), int(r["r"])) for r in troop_rows}
-        # visibility: adjacency to own troops (minimal adjacency rule for M3)
-        visible: set[AxialCoord] = set()
+
+        # look actions this turn (distance-2 scouting for remainder of turn)
+        look_origins: set[AxialCoord] = set()
+        if turn >= 1:
+            cur.execute(
+                """
+                SELECT ta.troop_id
+                FROM turn_actions ta
+                WHERE ta.match_id=%s AND ta.turn_number=%s AND ta.slot=%s AND ta.action_type='look'
+                """,
+                (match_id, turn, auth.slot),
+            )
+            look_troop_ids = {r["troop_id"] for r in cur.fetchall()}
+            for tr in troop_rows:
+                if tr["troop_id"] in look_troop_ids:
+                    look_origins.add(AxialCoord(int(tr["q"]), int(tr["r"])))
+
         cur.execute("SELECT radius FROM worlds WHERE match_id = %s", (match_id,))
         wrow = cur.fetchone()
         radius = int(wrow["radius"]) if wrow else 0
+
+        # visibility: adjacency to own troops + distance-2 from look origins (current turn)
+        visible: set[AxialCoord] = set()
         for h in troop_hexes:
             if in_bounds(h, radius):
                 visible.add(h)
             for nb in in_bounds_neighbors(h, radius):
                 visible.add(nb)
+        if look_origins:
+            # include hexes within distance 2 of scouting troop hex
+            q_bounds = [c.q for c in look_origins]
+            r_bounds = [c.r for c in look_origins]
+            qmin, qmax = min(q_bounds) - 2, max(q_bounds) + 2
+            rmin, rmax = min(r_bounds) - 2, max(r_bounds) + 2
+            for q in range(qmin, qmax + 1):
+                for r in range(rmin, rmax + 1):
+                    c = AxialCoord(q, r)
+                    if not in_bounds(c, radius):
+                        continue
+                    if any(hex_distance(c, o) <= 2 for o in look_origins):
+                        visible.add(c)
+
         visible_hexes: list[dict[str, Any]] = []
         if visible:
-            # fetch terrain/ownership/capitals for visible set only
             coords = list(visible)
-            # build query in chunks
             qvals = [c.q for c in coords]
             rvals = [c.r for c in coords]
-            # use unnest arrays for set lookup
             cur.execute(
                 """
                 WITH vis AS (
@@ -480,12 +519,42 @@ def get_state(conn: psycopg.Connection, match_id: UUID, auth: AuthContext) -> di
                 """,
                 (qvals, rvals, match_id),
             )
-            for row in cur.fetchall():
+            hex_rows = [dict(r) for r in cur.fetchall()]
+            # occupants for visible hexes (enemy troop_ids not exposed in player state)
+            cur.execute(
+                """
+                WITH vis AS (
+                  SELECT unnest(%s::int[]) AS q, unnest(%s::int[]) AS r
+                )
+                SELECT tr.q, tr.r, tr.slot, tr.troop_id
+                FROM vis v
+                JOIN troops tr ON tr.match_id=%s AND tr.q=v.q AND tr.r=v.r AND tr.alive=TRUE
+                """,
+                (qvals, rvals, match_id),
+            )
+            occ_rows = cur.fetchall()
+            occ_map: dict[tuple[int, int], dict[int, list[str]]] = {}
+            for tr in occ_rows:
+                key = (int(tr["q"]), int(tr["r"]))
+                slot_map = occ_map.setdefault(key, {})
+                slot_map.setdefault(int(tr["slot"]), []).append(tr["troop_id"])
+
+            for row in hex_rows:
+                key = (int(row["q"]), int(row["r"]))
                 owner_slot = row.get("owner_slot")
                 cap_slot = row.get("capital_player_slot")
+                occupants = []
+                for s, tids in sorted(occ_map.get(key, {}).items()):
+                    occ_entry: dict[str, Any] = {
+                        "player_id": player_id_for_slot(s),
+                        "count": len(tids),
+                    }
+                    if s == auth.slot:
+                        occ_entry["troop_ids"] = sorted(tids)
+                    occupants.append(occ_entry)
                 visible_hexes.append(
                     {
-                        "hex": {"q": int(row["q"]), "r": int(row["r"])},
+                        "hex": {"q": key[0], "r": key[1]},
                         "terrain": row["terrain"],
                         "owner_player_id": (
                             player_id_for_slot(int(owner_slot)) if owner_slot else None
@@ -493,14 +562,15 @@ def get_state(conn: psycopg.Connection, match_id: UUID, auth: AuthContext) -> di
                         "capital_player_id": (
                             player_id_for_slot(int(cap_slot)) if cap_slot else None
                         ),
-                        "occupants": [],
+                        "occupants": occupants,
                     }
                 )
+
     deadline = _match_deadline(conn, match_id)
     return {
         "match_id": str(match_id),
         "state": m["state"],
-        "turn": int(m.get("turn_number") or 0),
+        "turn": turn,
         "turn_deadline": deadline,
         "last_turn_seed": m.get("last_turn_seed"),
         "troops": own_troops,
