@@ -17,6 +17,18 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 
 **Remaining in M3 scope:** `14.4` (ensure match_id/composite indexes/match-filtered queries across all persistence as it expands), `14.5` (metrics/rate-limit keys labeled by match_id), `14.7` (two concurrent matches e2e), `8.2` (troop-ownership enforcement on actions), full `4.1` turn lifecycle/resolution/early resolve. Also `8.1` endpoints/contract tests beyond subset.
 
+### M4 — Turn engine & basic actions (in progress, `934b904`, `dbccfab`)
+**Scope:** `core-game-loop/tasks.md` 4.1–4.6, 7.1–7.3, 8.1 (subset), 8.5 (basic)
+
+**Delivered (scaffolding):**
+- **Schema:** migration `003_turn_engine.sql` (turn window/seed fields, `turn_actions` log).
+- **Services/API:** `services/turns.py` and `POST /matches/{match_id}/turn/actions` for action intake with per-troop/ownership checks, basic validation against start-of-turn state (look/defend/move/retreat adjacency & passability, retreat-to-friendly), pass handling, and intent/action recording.
+- **Docs:** README updated to reflect M2 completion, M3 in progress, and local run notes.
+
+**Verification:** `ruff`/`mypy` clean; `pytest` passes (DB tests skipped without configured Postgres).
+
+**Remaining in M4 scope:** full turn lifecycle/resolution pipeline and early resolve (4.1,4.4–4.6), complete intent validation/conflict/fallback semantics and rate limiting (4.2–4.3), fog-of-war/visibility & scouting in state (7.1–7.3), and associated API/endpoint/test coverage.
+
 ## M2 — Persistence & map I/O (`54c8ac0`)
 **Scope:** `core-game-loop/tasks.md` 3.1–3.5
 
