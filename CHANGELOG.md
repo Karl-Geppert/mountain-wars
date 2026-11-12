@@ -24,13 +24,14 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 - **Schema:** migration `003_turn_engine.sql` (turn window/seed fields, `turn_actions` log).
 - **Services/API:** `services/turns.py` and `POST /matches/{match_id}/turn/actions` for action intake with per-troop/ownership checks, basic validation against start-of-turn state (look/defend/move/retreat adjacency & passability, retreat-to-friendly), pass handling, intent/action recording, and basic per-credential rate limiting.
 - **Match start/state:** start now sets turn window timestamps (`window_started_at`/`window_ends_at`) and a deterministic `current_turn_seed`; `GET /state` exposes current-turn deadline/seed context and returns sliced visible hexes with adjacency visibility, same-turn look distance-2 scouting, terrain/ownership/capital info, and visible occupants (own troop IDs; enemy troop IDs hidden).
-- **Turn lifecycle (foundation):** deadline/early-resolve checks (all players done/passed) with default-intent materialization, seed rotation/disclosure (`current_turn_seed` -> `last_turn_seed`), window rollover, and minimal turn advancement/delta recording (full intent/combat/economy/win effects pending).
+- **Turn lifecycle (foundation):** deadline/early-resolve checks (all players done/passed) with default-intent materialization, seed rotation/disclosure (`current_turn_seed` -> `last_turn_seed`), window rollover, and turn advancement/delta recording.
+- **Resolution (M4 subset):** applies simultaneous non-combat intent effects for basic cases (defend/look/hold, simple moves/merges to empty/friendly, swaps, converging friendly moves) with troop position updates; attacks/contested entries and complex cases are held pending M5+ combat/economy/win pipeline integration.
 - **Tests:** added `tests/test_db_turns_m4.py` covering basic action intake/ownership enforcement, look visibility in state, and duplicate-action rejection.
 - **Docs:** README updated to reflect M2 completion, M3 in progress, and local run notes.
 
 **Verification:** `ruff`/`mypy` clean; `pytest` passes; DB-marked tests pass with `MOUNTAIN_WARS_TEST_DATABASE_URL` configured (including optional `MW_TEST_1M=1` window check run separately).
 
-**Remaining in M4 scope:** complete intent/conflict/fallback resolution and full pipeline effects (4.1,4.3-4.6), comprehensive rate limiting and action-cap semantics (4.2), fog-of-war forget-on-loss semantics and full visibility correctness/tests (7.1-7.3), and associated API/endpoint/test coverage.
+**Remaining in M4 scope:** complete intent/conflict/fallback resolution and full pipeline effects including combat/economy/win integration (4.1,4.3-4.6), comprehensive rate limiting and action-cap semantics (4.2), fog-of-war forget-on-loss semantics and full visibility correctness/tests (7.1-7.3), and associated API/endpoint/test coverage.
 
 ## M2 — Persistence & map I/O (`54c8ac0`)
 **Scope:** `core-game-loop/tasks.md` 3.1–3.5

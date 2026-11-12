@@ -407,6 +407,205 @@ def _next_turn_seed(current: int | None, initial: int | None, turn: int) -> int:
     return ((int(base) * 6364136223846793005) + 1442695040888963407 + turn) & 0x7FFFFFFFFFFFFFFF
 
 
+def _intent_dest(
+    action_type: str, payload: dict[str, Any], troop: TroopInfo
+) -> tuple[int, int] | None:
+    if action_type in ("move", "retreat"):
+        to = payload.get("to") or {}
+        if "q" in to and "r" in to:
+            return (int(to["q"]), int(to["r"]))
+    return None
+
+
+def _apply_noncombat_resolution(
+    conn: psycopg.Connection, match_id: UUID, turn: int
+) -> dict[str, Any]:
+    """Apply simultaneous intents where no combat/contest is required (M4 subset).
+
+    - defend/look/defaulted/hold: no position change
+    - swaps and converging friendly merges/moves to empty: applied
+    - retreats: applied only if destination still friendly-occupied at resolution
+    - attacks/contested entries/complex conflicts: held (pending M5+)
+    Ownership/counters/tenure/income/win effects are not fully applied here.
+    """
+    troops = _load_troops(conn, match_id)
+    occ_start: dict[tuple[int, int], dict[int, list[str]]] = {}
+    for tr in troops.values():
+        if not tr.alive:
+            continue
+        occ_start.setdefault((tr.q, tr.r), {}).setdefault(tr.slot, []).append(tr.troop_id)
+
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT troop_id, slot, action_type, payload, status
+            FROM intents
+            WHERE match_id = %s AND turn_number = %s
+            """,
+            (match_id, turn),
+        )
+        intents = [dict(r) for r in cur.fetchall()]
+
+    intent_by_troop: dict[str, dict[str, Any]] = {}
+    for it in intents:
+        intent_by_troop[str(it["troop_id"])] = it
+
+    move_intents: dict[str, dict[str, Any]] = {}
+    for troop_id, it in intent_by_troop.items():
+        t: TroopInfo | None = troops.get(troop_id)
+        if t is None or not t.alive:
+            continue
+        at = str(it.get("action_type") or "")
+        payload = it.get("payload") or {}
+        if not isinstance(payload, dict):
+            payload = {}
+        dest = _intent_dest(at, payload, t)
+        if dest is None:
+            continue
+        move_intents[troop_id] = {
+            "action_type": at,
+            "dest": dest,
+            "slot": t.slot,
+            "origin": (t.q, t.r),
+        }
+
+    swaps: set[frozenset[str]] = set()
+    for tid, info in move_intents.items():
+        if info["action_type"] not in ("move", "retreat"):
+            continue
+        origin = info["origin"]
+        dest = info["dest"]
+        for tid2, info2 in move_intents.items():
+            if tid2 <= tid:
+                continue
+            if info2["origin"] == dest and info2["dest"] == origin:
+                swaps.add(frozenset({tid, tid2}))
+
+    dest_to_troops: dict[tuple[int, int], list[str]] = {}
+    for tid, info in move_intents.items():
+        dest_to_troops.setdefault(info["dest"], []).append(tid)
+
+    applied: set[str] = set()
+    held: set[str] = set()
+
+    for pair in swaps:
+        a, b = sorted(pair)
+        ia, ib = move_intents[a], move_intents[b]
+        ok_a = _can_apply_move_intent(ia, occ_start, swapping=True)
+        ok_b = _can_apply_move_intent(ib, occ_start, swapping=True)
+        if (
+            ok_a
+            and ok_b
+            and ia["action_type"] in ("move", "retreat")
+            and ib["action_type"] in ("move", "retreat")
+        ):
+            applied.update(pair)
+        else:
+            held.update(pair)
+
+    for tid, info in move_intents.items():
+        if tid in applied or tid in held:
+            continue
+        dest = info["dest"]
+        movers = dest_to_troops.get(dest, [])
+        if any(m in held for m in movers if frozenset({m, tid}) in swaps):
+            held.add(tid)
+            continue
+        if not _can_apply_move_intent(info, occ_start, swapping=False):
+            held.add(tid)
+            continue
+        slots_moving = {move_intents[m]["slot"] for m in movers if m not in held}
+        start_slots = set(occ_start.get(dest, {}).keys())
+        if len(slots_moving) > 1:
+            for m in movers:
+                if m not in applied:
+                    held.add(m)
+            continue
+        mover_slot = info["slot"]
+        if any(s != mover_slot for s in start_slots) and info["action_type"] == "move":
+            held.add(tid)
+            continue
+        group_ok = True
+        for m in movers:
+            if m in held or m in applied:
+                continue
+            if not _can_apply_move_intent(move_intents[m], occ_start, swapping=False):
+                group_ok = False
+                break
+            ms = move_intents[m]["slot"]
+            if any(s != ms for s in start_slots) and move_intents[m]["action_type"] == "move":
+                group_ok = False
+                break
+        if not group_ok:
+            for m in movers:
+                if m not in applied:
+                    held.add(m)
+            continue
+        for m in movers:
+            if m not in held:
+                applied.add(m)
+
+    moved = 0
+    for tid in applied:
+        info = move_intents[tid]
+        dest = info["dest"]
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE troops SET q=%s, r=%s WHERE match_id=%s AND troop_id=%s",
+                (dest[0], dest[1], match_id, tid),
+            )
+        moved += 1
+
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT troop_id FROM intents WHERE match_id=%s AND turn_number=%s",
+            (match_id, turn),
+        )
+        all_ids = [r[0] for r in cur.fetchall()]
+    for tid in all_ids:
+        if tid in applied:
+            status = "applied"
+        elif tid in held or tid in move_intents:
+            status = "held"
+        else:
+            status = "applied"
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE intents SET status=%s WHERE match_id=%s AND turn_number=%s AND troop_id=%s",
+                (status, match_id, turn, tid),
+            )
+
+    return {
+        "applied_moves": moved,
+        "held": len(
+            [t for t in all_ids if t in held or (t in move_intents and t not in applied)]
+        ),
+    }
+
+
+def _can_apply_move_intent(
+    info: dict[str, Any],
+    occ_start: dict[tuple[int, int], dict[int, list[str]]],
+    *,
+    swapping: bool,
+) -> bool:
+    at = info["action_type"]
+    slot = int(info["slot"])
+    dest = info["dest"]
+    dest_slots = occ_start.get(dest, {})
+    friendly = sum(len(ids) for s, ids in dest_slots.items() if s == slot)
+    enemies = sum(len(ids) for s, ids in dest_slots.items() if s != slot)
+    if at == "retreat":
+        if swapping:
+            return True
+        return friendly > 0 and enemies == 0
+    if at == "move":
+        if enemies > 0:
+            return False
+        return True
+    return False
+
+
 def resolve_turn_if_ready(
     conn: psycopg.Connection, match_id: UUID, *, force_deadline: bool = False
 ) -> bool:
@@ -425,16 +624,8 @@ def resolve_turn_if_ready(
             return False
 
         _materialize_default_intents(conn, match_id, turn)
-        # Mark intents resolved (effect application beyond defaults TBD in full resolver)
+        effects = _apply_noncombat_resolution(conn, match_id, turn)
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                UPDATE intents
-                SET status = CASE WHEN status = 'accepted' THEN 'resolved' ELSE status END
-                WHERE match_id = %s AND turn_number = %s
-                """,
-                (match_id, turn),
-            )
             cur.execute(
                 """
                 INSERT INTO turn_deltas (match_id, turn_number, delta)
@@ -444,7 +635,7 @@ def resolve_turn_if_ready(
                 (
                     match_id,
                     turn,
-                    json.dumps({"turn": turn, "resolved": True, "effects": "minimal"}),
+                    json.dumps({"turn": turn, "resolved": True, "effects": effects}),
                 ),
             )
 
