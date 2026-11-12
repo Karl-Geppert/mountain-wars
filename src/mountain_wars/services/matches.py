@@ -442,6 +442,10 @@ def _match_deadline(conn: psycopg.Connection, match_id: UUID) -> str | None:
 
 
 def get_state(conn: psycopg.Connection, match_id: UUID, auth: AuthContext) -> dict[str, Any]:
+    # advance if deadline passed (M4 lifecycle)
+    from mountain_wars.services import turns as turn_svc  # local import to avoid cycle
+
+    turn_svc.maybe_auto_resolve(conn, match_id)
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT * FROM matches WHERE match_id = %s", (match_id,))
         m = cur.fetchone()

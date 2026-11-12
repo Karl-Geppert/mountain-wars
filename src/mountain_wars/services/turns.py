@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -124,6 +124,8 @@ def submit_actions(
     actions: list[dict[str, Any]],
     declare_pass: bool = False,
 ) -> dict[str, Any]:
+    # resolve deadline if due before accepting actions for the (possibly old) turn
+    resolve_turn_if_ready(conn, match_id)
     with conn.transaction():
         match = _load_match_turn_context(conn, match_id)
         if match["state"] != "ACTIVE":
@@ -131,7 +133,7 @@ def submit_actions(
         turn = int(match.get("turn_number") or 0)
         if turn < 1:
             raise ServiceError(409, "invalid_state", "Match has not started")
-        # basic window check (minimal): if window_ends_at set and passed, reject
+        # if window ended but resolve didn't advance (shouldn't happen), reject
         we = match.get("window_ends_at")
         if we is not None and _utcnow() > we:
             raise ServiceError(409, "turn_window_closed", "Turn window is closed")
@@ -265,6 +267,8 @@ def submit_actions(
                     (json.dumps(data), match_id),
                 )
 
+    # early resolve if all players are done
+    resolve_turn_if_ready(conn, match_id)
     return {"turn": turn, "accepted": accepted, "rejected": rejected, "passed": bool(declare_pass)}
 
 
@@ -311,3 +315,176 @@ def _validate_action(
                 return False, "Retreat destination must not be enemy-occupied"
             return True, None
     return False, "Unsupported action type"
+
+
+def _joined_slots(conn: psycopg.Connection, match_id: UUID) -> list[int]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT slot FROM match_players WHERE match_id = %s ORDER BY slot",
+            (match_id,),
+        )
+        return [int(r[0]) for r in cur.fetchall()]
+
+
+def _alive_troop_ids_by_slot(
+    conn: psycopg.Connection, match_id: UUID
+) -> dict[int, set[str]]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT slot, troop_id FROM troops WHERE match_id = %s AND alive = TRUE",
+            (match_id,),
+        )
+        rows = cur.fetchall()
+    out: dict[int, set[str]] = {}
+    for slot, troop_id in rows:
+        out.setdefault(int(slot), set()).add(str(troop_id))
+    return out
+
+
+def _player_done(
+    conn: psycopg.Connection, match_id: UUID, turn: int, slot: int, alive_ids: set[str]
+) -> bool:
+    # explicit pass for this turn counts as done
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT actions_submitted FROM matches WHERE match_id = %s",
+            (match_id,),
+        )
+        row = cur.fetchone()
+    data = (row.get("actions_submitted") if row else None) or {}
+    if not isinstance(data, dict):
+        data = {}
+    entry = data.get(str(slot)) or {}
+    if isinstance(entry, dict) and entry.get("passed") and int(entry.get("turn", -1)) == turn:
+        return True
+    if not alive_ids:
+        return True
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT troop_id FROM turn_actions
+            WHERE match_id = %s AND turn_number = %s AND slot = %s
+            """,
+            (match_id, turn, slot),
+        )
+        acted = {r[0] for r in cur.fetchall()}
+    return alive_ids.issubset(acted)
+
+
+def _all_players_done(conn: psycopg.Connection, match_id: UUID, turn: int) -> bool:
+    slots = _joined_slots(conn, match_id)
+    if not slots:
+        return False
+    by_slot = _alive_troop_ids_by_slot(conn, match_id)
+    for slot in slots:
+        if not _player_done(conn, match_id, turn, slot, by_slot.get(slot, set())):
+            return False
+    return True
+
+
+def _materialize_default_intents(conn: psycopg.Connection, match_id: UUID, turn: int) -> None:
+    """Ensure every alive troop has an intent for the turn (default defend/hold)."""
+    by_slot = _alive_troop_ids_by_slot(conn, match_id)
+    for slot, troop_ids in by_slot.items():
+        for troop_id in troop_ids:
+            payload = {"type": "defend", "troop_id": troop_id, "defaulted": True}
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO intents (
+                        match_id, turn_number, troop_id, slot, action_type, payload, status
+                    )
+                    VALUES (%s,%s,%s,%s,'defend',%s::jsonb,'defaulted')
+                    ON CONFLICT (match_id, turn_number, troop_id) DO NOTHING
+                    """,
+                    (match_id, turn, troop_id, slot, json.dumps(payload)),
+                )
+
+
+def _next_turn_seed(current: int | None, initial: int | None, turn: int) -> int:
+    base = current if current is not None else (initial if initial is not None else 0)
+    # deterministic simple evolution; disclosed after turn resolution
+    return ((int(base) * 6364136223846793005) + 1442695040888963407 + turn) & 0x7FFFFFFFFFFFFFFF
+
+
+def resolve_turn_if_ready(
+    conn: psycopg.Connection, match_id: UUID, *, force_deadline: bool = False
+) -> bool:
+    """Advance turn if deadline passed or all players done. Returns True if advanced."""
+    with conn.transaction():
+        match = _load_match_turn_context(conn, match_id)
+        if match["state"] != "ACTIVE":
+            return False
+        turn = int(match.get("turn_number") or 0)
+        if turn < 1:
+            return False
+        now = _utcnow()
+        deadline = match.get("window_ends_at")
+        due = force_deadline or (deadline is not None and now >= deadline)
+        if not due and not _all_players_done(conn, match_id, turn):
+            return False
+
+        _materialize_default_intents(conn, match_id, turn)
+        # Mark intents resolved (effect application beyond defaults TBD in full resolver)
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE intents
+                SET status = CASE WHEN status = 'accepted' THEN 'resolved' ELSE status END
+                WHERE match_id = %s AND turn_number = %s
+                """,
+                (match_id, turn),
+            )
+            cur.execute(
+                """
+                INSERT INTO turn_deltas (match_id, turn_number, delta)
+                VALUES (%s, %s, %s::jsonb)
+                ON CONFLICT DO NOTHING
+                """,
+                (
+                    match_id,
+                    turn,
+                    json.dumps({"turn": turn, "resolved": True, "effects": "minimal"}),
+                ),
+            )
+
+        # rotate seeds/windows for next turn (M4 lifecycle; income/win/combat effects pending)
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT initial_seed, current_turn_seed, turn_length_seconds
+                FROM matches WHERE match_id = %s
+                """,
+                (match_id,),
+            )
+            row = cur.fetchone() or {}
+        initial = row.get("initial_seed")
+        current_seed = row.get("current_turn_seed")
+        tlen = int(row.get("turn_length_seconds") or 30)
+        next_turn = turn + 1
+        next_seed = _next_turn_seed(current_seed, initial, next_turn)
+        new_start = _utcnow()
+        new_end = new_start + timedelta(seconds=tlen)
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE matches
+                SET last_turn_seed = %s,
+                    current_turn_seed = %s,
+                    turn_number = %s,
+                    window_started_at = %s,
+                    window_ends_at = %s,
+                    actions_submitted = '{}'::jsonb,
+                    updated_at = %s
+                WHERE match_id = %s
+                """,
+                (current_seed, next_seed, next_turn, new_start, new_end, new_start, match_id),
+            )
+        return True
+
+
+def maybe_auto_resolve(conn: psycopg.Connection, match_id: UUID) -> bool:
+    try:
+        return resolve_turn_if_ready(conn, match_id)
+    except Exception:
+        return False
