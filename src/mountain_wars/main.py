@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from mountain_wars.api.actions import router as actions_router
+from mountain_wars.api.attacks import router as attacks_router
 from mountain_wars.api.bots import router as bots_router
 from mountain_wars.api.errors import service_error_handler
 from mountain_wars.api.matches import router as matches_router
@@ -49,6 +50,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(bots_router)
     app.include_router(matches_router)
     app.include_router(actions_router)
+    app.include_router(attacks_router)
     return app
 
 

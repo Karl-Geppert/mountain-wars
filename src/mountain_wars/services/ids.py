@@ -22,5 +22,9 @@ def new_match_id() -> uuid.UUID:
     return uuid.uuid4()
 
 
+def new_attack_id() -> str:
+    return f"atk_{secrets.token_hex(4)}"
+
+
 def player_id_for_slot(slot: int) -> str:
     return f"p_{slot}"

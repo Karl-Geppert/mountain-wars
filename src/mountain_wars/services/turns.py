@@ -11,6 +11,8 @@ from uuid import UUID
 import psycopg
 from psycopg.rows import dict_row
 
+from mountain_wars.services import combat as combat_svc
+from mountain_wars.services.ids import new_attack_id
 from mountain_wars.services.matches import ServiceError
 from mountain_wars.world.coords import AxialCoord, hex_distance, in_bounds
 
@@ -418,7 +420,7 @@ def _intent_dest(
 
 
 def _apply_noncombat_resolution(
-    conn: psycopg.Connection, match_id: UUID, turn: int
+    conn: psycopg.Connection, match_id: UUID, turn: int, *, turn_seed: int | None = None
 ) -> dict[str, Any]:
     """Apply simultaneous intents where no combat/contest is required (M4 subset).
 
@@ -503,6 +505,7 @@ def _apply_noncombat_resolution(
         else:
             held.update(pair)
 
+    attack_created: set[str] = set()
     for tid, info in move_intents.items():
         if tid in applied or tid in held:
             continue
@@ -516,12 +519,49 @@ def _apply_noncombat_resolution(
             continue
         slots_moving = {move_intents[m]["slot"] for m in movers if m not in held}
         start_slots = set(occ_start.get(dest, {}).keys())
+        mover_slot = info["slot"]
+        if (
+            info["action_type"] == "move"
+            and len(slots_moving) == 1
+            and any(s != mover_slot for s in start_slots)
+        ):
+            pool = [
+                m
+                for m in movers
+                if move_intents[m]["slot"] == mover_slot and m not in held and m not in applied
+            ]
+            if tid not in pool:
+                pool = [tid]
+            defender_slots = [s for s in start_slots if s != mover_slot]
+            defender_slot = defender_slots[0] if defender_slots else None
+            defender_count = sum(
+                len(ids) for s, ids in occ_start.get(dest, {}).items() if s != mover_slot
+            )
+            if pool and not any(p in attack_created for p in pool):
+                origins = {p: move_intents[p]["origin"] for p in pool}
+                combat_svc.create_attack_with_dice(
+                    conn,
+                    match_id=match_id,
+                    turn=turn,
+                    attack_id=new_attack_id(),
+                    attacker_slot=mover_slot,
+                    defender_slot=defender_slot,
+                    target=dest,
+                    kind="occupied",
+                    attacker_troop_ids=pool,
+                    attacker_origins=origins,
+                    defender_count=defender_count,
+                    turn_seed=turn_seed,
+                )
+                for p in pool:
+                    attack_created.add(p)
+                    held.add(p)
+            continue
         if len(slots_moving) > 1:
             for m in movers:
                 if m not in applied:
                     held.add(m)
             continue
-        mover_slot = info["slot"]
         if any(s != mover_slot for s in start_slots) and info["action_type"] == "move":
             held.add(tid)
             continue
@@ -565,6 +605,8 @@ def _apply_noncombat_resolution(
     for tid in all_ids:
         if tid in applied:
             status = "applied"
+        elif tid in attack_created:
+            status = "attack_declared"
         elif tid in held or tid in move_intents:
             status = "held"
         else:
@@ -580,6 +622,7 @@ def _apply_noncombat_resolution(
         "held": len(
             [t for t in all_ids if t in held or (t in move_intents and t not in applied)]
         ),
+        "attacks_created": len({p for p in attack_created}),
     }
 
 
@@ -624,7 +667,9 @@ def resolve_turn_if_ready(
             return False
 
         _materialize_default_intents(conn, match_id, turn)
-        effects = _apply_noncombat_resolution(conn, match_id, turn)
+        effects = _apply_noncombat_resolution(
+            conn, match_id, turn, turn_seed=match.get("current_turn_seed")
+        )
         with conn.cursor() as cur:
             cur.execute(
                 """
