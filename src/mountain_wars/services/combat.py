@@ -238,3 +238,167 @@ def submit_assignment(
                 (match_id, attack_id),
             )
     return {"attack_id": attack_id, "status": "assigned"}
+
+
+def _entrenched_for_defender(
+    conn: psycopg.Connection,
+    match_id: UUID,
+    target: tuple[int, int],
+    defender_slot: int | None,
+    turn: int,
+) -> bool:
+    if defender_slot is None:
+        return False
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT control_start_turn FROM entrenchment_tenure
+            WHERE match_id=%s AND q=%s AND r=%s AND controlling_slot=%s
+            """,
+            (match_id, target[0], target[1], defender_slot),
+        )
+        row = cur.fetchone()
+    if not row:
+        return False
+    start = int(row[0])
+    return (turn - start) >= 4
+
+
+def resolve_attack_simple(
+    conn: psycopg.Connection, *, match_id: UUID, attack_id: str, turn: int
+) -> dict[str, object]:
+    """Resolve an occupied-hex attack (M5 subset).
+
+    - Uses submitted pairs if present; otherwise unassigned -> repelled (timeout).
+    - Applies defense entrenchment bonus (+1 capped at 6) when applicable.
+    - On success: defenders in target eliminated, surviving attackers occupy target.
+    - On failure/repel: surviving attackers return to origin.
+    """
+    atk = _get_attack(conn, match_id, attack_id)
+    if atk["status"] in ("resolved", "repelled"):
+        return {"attack_id": attack_id, "status": atk["status"], "skipped": True}
+    target = (int(atk["target_q"]), int(atk["target_r"]))
+    attacker_slot = int(atk["attacker_slot"])
+    defender_slot = atk.get("defender_slot")
+    defender_slot_i = int(defender_slot) if defender_slot is not None else None
+
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT side, die_index, value FROM attack_dice WHERE match_id=%s AND attack_id=%s",
+            (match_id, attack_id),
+        )
+        dice = [dict(r) for r in cur.fetchall()]
+        cur.execute(
+            """
+            SELECT attacker_index, defender_index FROM attack_pairs
+            WHERE match_id=%s AND attack_id=%s
+            """,
+            (match_id, attack_id),
+        )
+        pairs = [(int(r["attacker_index"]), int(r["defender_index"])) for r in cur.fetchall()]
+        cur.execute(
+            """
+            SELECT troop_id, slot, origin_q, origin_r FROM attack_troops
+            WHERE match_id=%s AND attack_id=%s
+            """,
+            (match_id, attack_id),
+        )
+        atk_troops = [dict(r) for r in cur.fetchall()]
+
+    atk_vals = {int(d["die_index"]): int(d["value"]) for d in dice if d["side"] == "attacker"}
+    def_vals = {int(d["die_index"]): int(d["value"]) for d in dice if d["side"] == "defender"}
+    entrenched = _entrenched_for_defender(conn, match_id, target, defender_slot_i, turn)
+    def_cmp = {i: min(v + (1 if entrenched else 0), 6) for i, v in def_vals.items()}
+
+    attacker_tids = [t["troop_id"] for t in atk_troops if int(t["slot"]) == attacker_slot]
+    attacker_losses = 0
+    defender_losses = 0
+
+    repelled = len(pairs) == 0
+    if not repelled:
+        for ai, di in pairs:
+            av = atk_vals.get(ai)
+            dv = def_cmp.get(di)
+            if av is None or dv is None:
+                continue
+            if av > dv:
+                defender_losses += 1
+            else:
+                attacker_losses += 1
+
+    defender_tids: list[str] = []
+    if defender_slot_i is not None:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT troop_id FROM troops
+                WHERE match_id=%s AND q=%s AND r=%s AND slot=%s AND alive=TRUE
+                """,
+                (match_id, target[0], target[1], defender_slot_i),
+            )
+            defender_tids = [r[0] for r in cur.fetchall()]
+
+    success = (not repelled) and (len(defender_tids) > 0) and (
+        max(len(defender_tids) - defender_losses, 0) == 0
+    )
+    if len(defender_tids) == 0:
+        success = False
+
+    with conn.cursor() as cur:
+        for tid in defender_tids[: min(defender_losses, len(defender_tids))]:
+            cur.execute(
+                "UPDATE troops SET alive=FALSE WHERE match_id=%s AND troop_id=%s",
+                (match_id, tid),
+            )
+        lost_attackers = set(attacker_tids[: min(attacker_losses, len(attacker_tids))])
+        for tid in attacker_tids:
+            if tid in lost_attackers:
+                cur.execute(
+                    "UPDATE troops SET alive=FALSE WHERE match_id=%s AND troop_id=%s",
+                    (match_id, tid),
+                )
+                continue
+            if success:
+                cur.execute(
+                    "UPDATE troops SET q=%s, r=%s WHERE match_id=%s AND troop_id=%s",
+                    (target[0], target[1], match_id, tid),
+                )
+            else:
+                origin = next((t for t in atk_troops if t["troop_id"] == tid), None)
+                if origin:
+                    cur.execute(
+                        "UPDATE troops SET q=%s, r=%s WHERE match_id=%s AND troop_id=%s",
+                        (int(origin["origin_q"]), int(origin["origin_r"]), match_id, tid),
+                    )
+        cur.execute(
+            "UPDATE attacks SET status=%s WHERE match_id=%s AND attack_id=%s",
+            ("repelled" if repelled else "resolved", match_id, attack_id),
+        )
+
+    return {
+        "attack_id": attack_id,
+        "status": "repelled" if repelled else "resolved",
+        "success": success,
+        "attacker_losses": min(attacker_losses, len(attacker_tids)),
+        "defender_losses": min(defender_losses, len(defender_tids)),
+        "entrenched": entrenched,
+    }
+
+
+def resolve_pending_attacks_for_turn(
+    conn: psycopg.Connection, *, match_id: UUID, turn: int
+) -> list[dict[str, object]]:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT attack_id FROM attacks
+            WHERE match_id=%s AND turn_number=%s AND status IN ('awaiting_assignment','assigned')
+            ORDER BY attack_id
+            """,
+            (match_id, turn),
+        )
+        ids = [r["attack_id"] for r in cur.fetchall()]
+    results = []
+    for aid in ids:
+        results.append(resolve_attack_simple(conn, match_id=match_id, attack_id=aid, turn=turn))
+    return results

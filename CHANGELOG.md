@@ -36,14 +36,15 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 ### M5 - Combat resolver (in progress)
 **Scope:** `core-game-loop/tasks.md` 5.1-5.10, 8.1 (attacks subset)
 
-**Delivered (scaffolding):**
+**Delivered (scaffolding/partial):**
 - **Schema:** migration `004_combat.sql` for attacks, committed attack troops, dice, and assignments.
 - **Services/API:** `services/combat.py` and `/matches/{match_id}/attacks`, `/attacks/{attack_id}/dice`, `/attacks/{attack_id}/assignment` endpoints for listing attack units, server-rolled dice state, and injective index-based assignment submission (rejects die values).
-- **Turn integration:** occupied-hex attack moves are detected during resolution and pooled into attack units with deterministic dice rolled from the turn seed; attacking troops remain committed pending combat resolution.
+- **Turn integration:** occupied-hex attack moves are detected during resolution and pooled into attack units with deterministic dice rolled from the turn seed.
+- **Resolution (subset):** pending attacks are resolved at turn resolution (unassigned attacks repelled/timeout), with pair comparison (defender wins ties), entrenchment defense bonus (+1 capped at 6 when applicable), troop losses, attacker return-to-origin on failure/repel, and attacker occupation on successful elimination of defenders (simple occupied-hex cases).
 
 **Verification:** `ruff`/`mypy` clean; `pytest` passes; DB-marked tests pass with `MOUNTAIN_WARS_TEST_DATABASE_URL` configured.
 
-**Remaining in M5 scope:** pair/outcome resolution (including entrenchment), multi-attacker/contested sequencing, timeout repel, full turn-pipeline integration, and API/integration test coverage.
+**Remaining in M5 scope:** full multi-attacker/contested pairwise sequencing and timing, interactive assignment flow within window, timeout/assignment edge cases, entrenchment tenure lifecycle updates, ownership/counter/capital side effects on capture, and API/integration test coverage.
 
 ## M2 - Persistence & map I/O (`54c8ac0`)
 **Scope:** `core-game-loop/tasks.md` 3.1–3.5

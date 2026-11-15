@@ -670,6 +670,11 @@ def resolve_turn_if_ready(
         effects = _apply_noncombat_resolution(
             conn, match_id, turn, turn_seed=match.get("current_turn_seed")
         )
+        combat_results = combat_svc.resolve_pending_attacks_for_turn(
+            conn, match_id=match_id, turn=turn
+        )
+        if isinstance(effects, dict):
+            effects["combat"] = combat_results
         with conn.cursor() as cur:
             cur.execute(
                 """
