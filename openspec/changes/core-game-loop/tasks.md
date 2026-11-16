@@ -103,4 +103,4 @@
 - [ ] 14.4 Add match_id to all persistence tables with composite indexes and match-filtered queries; verify two concurrent matches cannot observe each other's state
 - [ ] 14.5 Label metrics and rate-limit keys by match_id; verify per-match isolation in metrics and rate limiting
 - [x] 14.6 Add match listing (GET /matches with state and roster) and verify open lobbies are discoverable
-- [ ] 14.7 Run two concurrent matches end-to-end and verify both resolve turns independently with no cross-match interference
+- [x] 14.7 Run two concurrent matches end-to-end and verify both resolve turns independently with no cross-match interference

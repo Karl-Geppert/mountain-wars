@@ -7,6 +7,8 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 ### M3 — Match lifecycle & identity (in progress, `777a0b9`)
 **Scope:** `core-game-loop/tasks.md` 14.1–14.6, 8.2–8.4, 4.1 (minimal)
 
+- **Tests:** added `tests/test_db_concurrent_matches.py` covering concurrent match isolation (`14.7`), verified with DB tests.
+
 **Delivered (skeleton):**
 - **Schema:** migration `002_match_identity.sql` for `bots`, `match_players` (roster/slots, per-match credentials bound to bot/match/slot), and match lifecycle/metadata columns (lobby expiry, creator, world spec/definition, roster freeze).
 - **Services (`services/matches.py`, `services/ids.py`):** bot registration, match create (world seed/definition validation, starting-troops bounds), list/get, join (LOBBY, deterministic slot assignment), start (creator-only, >=2 joined, partial-start 2b-revert via M2 init, bulk load, turn 1/deadline), per-match token auth/cross-match rejection, lobby expiry to CANCELLED, minimal `GET /state` (own troops, adjacency-based visible hexes with capital designation).
