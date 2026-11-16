@@ -41,7 +41,7 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 - **Services/API:** `services/combat.py` and `/matches/{match_id}/attacks`, `/attacks/{attack_id}/dice`, `/attacks/{attack_id}/assignment` endpoints for listing attack units, server-rolled dice state, and injective index-based assignment submission (rejects die values).
 - **Turn integration:** occupied-hex attack moves are detected during resolution and pooled into attack units with deterministic dice rolled from the turn seed.
 - **Resolution (subset):** pending attacks are resolved at turn resolution (unassigned attacks repelled/timeout), with pair comparison (defender wins ties), entrenchment defense bonus (+1 capped at 6 when applicable), troop losses, attacker return-to-origin on failure/repel, and attacker occupation on successful elimination of defenders (simple occupied-hex cases).
-
+- **State reconciliation:** basic post-resolution reconciliation of affected-hex occupancy/control, `hex_state` owner/troop counts, owned-hex counters, and entrenchment tenure on control changes.
 - **Tests:** added `tests/test_db_combat_m5.py` covering occupied-hex attack creation, server-rolled dice persistence, and unassigned timeout-repel resolution/outcome.
 
 **Verification:** `ruff`/`mypy` clean; `pytest` passes; DB-marked tests pass with `MOUNTAIN_WARS_TEST_DATABASE_URL` configured.
