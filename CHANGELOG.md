@@ -8,6 +8,7 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 **Scope:** `core-game-loop/tasks.md` 14.1–14.6, 8.2–8.4, 4.1 (minimal)
 
 - **Tests:** added `tests/test_db_concurrent_matches.py` covering concurrent match isolation (`14.7`) and `tests/test_api_http_db.py` covering HTTP create/join/start/state/action flow, verified with DB tests.
+- **Isolation hardening:** audited match-scoped persistence queries/index usage and confirmed rate-limit keys are match-scoped (`14.4`, `14.5`).
 
 **Delivered (skeleton):**
 - **Schema:** migration `002_match_identity.sql` for `bots`, `match_players` (roster/slots, per-match credentials bound to bot/match/slot), and match lifecycle/metadata columns (lobby expiry, creator, world spec/definition, roster freeze).

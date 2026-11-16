@@ -100,7 +100,7 @@
 - [x] 14.1 Implement match lifecycle (LOBBY / ACTIVE / FINISHED / CANCELLED) with explicit join flow and roster freeze at the first turn; verify tests reject join attempts after activation or when full/not in LOBBY
 - [x] 14.2 Implement match creation via CLI and POST /matches (world definition or seed plus generator parameters, player_count slot capacity 2-4, mode, turn length, starting_troops_per_player default 3 within bounds), including initial state on start (`starting_troops_per_player` per joined player at bound capital, capital-only ownership, unfilled-slot capitals reverted); verify a created/started match (full or partial roster >=2) runs with the specified parameters and correct effective initial state
 - [x] 14.3 Namespace all API paths under /matches/{match_id} and issue per-match credentials; verify a credential from match A cannot act in match B
-- [ ] 14.4 Add match_id to all persistence tables with composite indexes and match-filtered queries; verify two concurrent matches cannot observe each other's state
-- [ ] 14.5 Label metrics and rate-limit keys by match_id; verify per-match isolation in metrics and rate limiting
+- [x] 14.4 Add match_id to all persistence tables with composite indexes and match-filtered queries; verify two concurrent matches cannot observe each other's state
+- [x] 14.5 Label metrics and rate-limit keys by match_id; verify per-match isolation in metrics and rate limiting
 - [x] 14.6 Add match listing (GET /matches with state and roster) and verify open lobbies are discoverable
 - [x] 14.7 Run two concurrent matches end-to-end and verify both resolve turns independently with no cross-match interference
