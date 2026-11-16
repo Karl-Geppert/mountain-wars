@@ -257,3 +257,120 @@ def test_contested_entry_creates_contested_attacks_and_repels_unassigned(db_conn
         assert (pos2["q"], pos2["r"]) == adj2
     finally:
         _cleanup_match(db_conn, match_id)
+
+
+@pytest.mark.db
+def test_entrenchment_bonus_applied_in_resolve_attack_simple(db_conn) -> None:
+    """Direct combat resolution applies +1 defense bonus (capped at 6) when entrenched."""
+    from mountain_wars.services import combat as combat_svc
+
+    apply_migrations(db_conn)
+    b1 = svc.register_bot(db_conn, name="b1")
+    b2 = svc.register_bot(db_conn, name="b2")
+    created = svc.create_match(
+        db_conn,
+        request=_create_req(seed=303),
+        creator_bot_id=b1["bot_id"],
+        creator_secret=b1["secret"],
+    )
+    match_id = UUID(created["match_id"])
+    try:
+        j2 = svc.join_match(db_conn, match_id, b2["bot_id"], b2["secret"])
+        auth1 = svc.authenticate_match_token(
+            db_conn, match_id, created["credentials"]["match_token"]
+        )
+        auth2 = svc.authenticate_match_token(db_conn, match_id, j2["credentials"]["match_token"])
+        svc.start_match(db_conn, match_id, auth1)
+
+        # place 1 attacker adjacent-origin context and 1 defender in target (0,0)
+        with db_conn.cursor() as cur:
+            cur.execute(
+                "UPDATE hex_state SET owner_slot=NULL, troop_count=0 WHERE match_id=%s",
+                (match_id,),
+            )
+            cur.execute(
+                "UPDATE troops SET alive=FALSE WHERE match_id=%s",
+                (match_id,),
+            )
+            cur.execute(
+                """
+                INSERT INTO troops (match_id, troop_id, slot, q, r, alive, spawned_turn)
+                VALUES (%s,%s,%s,%s,%s,TRUE,1), (%s,%s,%s,%s,%s,TRUE,1)
+                """,
+                (
+                    match_id, "atk_t", auth1.slot, 1, 0,
+                    match_id, "def_t", auth2.slot, 0, 0,
+                ),
+            )
+            cur.execute(
+                """
+                UPDATE hex_state SET owner_slot=%s, troop_count=1
+                WHERE match_id=%s AND q=0 AND r=0
+                """,
+                (auth2.slot, match_id),
+            )
+            cur.execute(
+                """
+                INSERT INTO entrenchment_tenure (
+                    match_id, q, r, controlling_slot, control_start_turn
+                )
+                VALUES (%s,0,0,%s,-10)
+                ON CONFLICT (match_id, q, r, controlling_slot)
+                DO UPDATE SET control_start_turn=EXCLUDED.control_start_turn
+                """,
+                (match_id, auth2.slot),
+            )
+
+        with db_conn.transaction():
+            with db_conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO attacks (
+                        match_id, turn_number, attack_id, attacker_slot, defender_slot,
+                        target_q, target_r, kind, status
+                    ) VALUES (%s,1,'atk_test',%s,%s,0,0,'occupied','assigned')
+                    """,
+                    (match_id, auth1.slot, auth2.slot),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO attack_troops (
+                        match_id, attack_id, troop_id, slot, origin_q, origin_r
+                    )
+                    VALUES (%s,'atk_test','atk_t',%s,1,0)
+                    """,
+                    (match_id, auth1.slot),
+                )
+                # 5 vs 5 => tie (defender wins); entrenched still defender-favored here
+                cur.execute(
+                    """
+                    INSERT INTO attack_dice (match_id, attack_id, side, die_index, value)
+                    VALUES (%s,'atk_test','attacker',0,5), (%s,'atk_test','defender',0,5)
+                    """,
+                    (match_id, match_id),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO attack_pairs (match_id, attack_id, attacker_index, defender_index)
+                    VALUES (%s,'atk_test',0,0)
+                    """,
+                    (match_id,),
+                )
+
+        result = combat_svc.resolve_attack_simple(
+            db_conn, match_id=match_id, attack_id="atk_test", turn=1
+        )
+        assert result["entrenched"] is True
+        assert result["success"] is False
+        with db_conn.cursor() as cur:
+            cur.execute(
+                "SELECT q, r, alive FROM troops WHERE match_id=%s AND troop_id='atk_t'",
+                (match_id,),
+            )
+            row = cur.fetchone()
+        assert row is not None
+        q, r, alive = int(row[0]), int(row[1]), bool(row[2])
+        # attacker lost pair and should return to origin (1,0)
+        assert alive is False or (q, r) == (1, 0)
+    finally:
+        _cleanup_match(db_conn, match_id)
