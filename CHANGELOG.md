@@ -53,8 +53,9 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 
 **Delivered (subset):**
 - **Schema:** migration `005_economy.sql` adds match/player elimination and result fields.
-- **Income/spawn:** basic post-resolution income (1 troop per 3 owned hexes) spawned at designated capital when not enemy-occupied; spawned troops available in subsequent turns.
+- **Income/spawn:** basic post-resolution income (1 troop per 3 owned hexes) spawned at the current designated capital when not enemy-occupied; spawned troops available in subsequent turns.
 - **Victory/elimination:** basic post-income elimination (0 alive troops), last-player-standing win, and draw on simultaneous elimination; finished matches stop advancing.
+- **2-player capital swap:** detects and applies mutual designated-capital swap at end of resolution before income (basic case).
 
 **Verification:** `ruff`/`mypy` clean; `pytest` passes; DB-marked tests pass with `MOUNTAIN_WARS_TEST_DATABASE_URL` configured.
 

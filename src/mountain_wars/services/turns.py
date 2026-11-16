@@ -930,6 +930,57 @@ def _apply_economy_and_victory(
     if not slots:
         return {"income": {}, "eliminated": [], "winner": None, "draw": False}
 
+    # 2-player mutual capital swap (end of resolution, before income)
+    swapped = False
+    if len(slots) == 2:
+        a, b = slots[0], slots[1]
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT slot, q, r FROM designated_capitals WHERE match_id=%s AND slot IN (%s,%s)",
+                (match_id, a, b),
+            )
+            caps = {int(r["slot"]): (int(r["q"]), int(r["r"])) for r in cur.fetchall()}
+        if a in caps and b in caps:
+            cap_a, cap_b = caps[a], caps[b]
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT 1 FROM troops
+                    WHERE match_id=%s AND q=%s AND r=%s AND alive=TRUE AND slot=%s
+                    LIMIT 1
+                    """,
+                    (match_id, cap_b[0], cap_b[1], a),
+                )
+                a_on_b = cur.fetchone() is not None
+                cur.execute(
+                    """
+                    SELECT 1 FROM troops
+                    WHERE match_id=%s AND q=%s AND r=%s AND alive=TRUE AND slot=%s
+                    LIMIT 1
+                    """,
+                    (match_id, cap_a[0], cap_a[1], b),
+                )
+                b_on_a = cur.fetchone() is not None
+            if a_on_b and b_on_a:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE designated_capitals
+                        SET q=%s, r=%s, updated_turn=%s
+                        WHERE match_id=%s AND slot=%s
+                        """,
+                        (cap_b[0], cap_b[1], turn, match_id, a),
+                    )
+                    cur.execute(
+                        """
+                        UPDATE designated_capitals
+                        SET q=%s, r=%s, updated_turn=%s
+                        WHERE match_id=%s AND slot=%s
+                        """,
+                        (cap_a[0], cap_a[1], turn, match_id, b),
+                    )
+                swapped = True
+
     income_by_slot: dict[int, int] = {}
     for slot in slots:
         with conn.cursor() as cur:
@@ -1041,4 +1092,5 @@ def _apply_economy_and_victory(
         "eliminated": eliminated_now,
         "winner": winner,
         "draw": draw,
+        "capital_swap_2p": swapped,
     }
