@@ -377,13 +377,53 @@ def _player_done(
     return alive_ids.issubset(acted)
 
 
+def _all_players_explicitly_passed(conn: psycopg.Connection, match_id: UUID, turn: int) -> bool:
+    slots = _joined_slots(conn, match_id)
+    if not slots:
+        return False
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT actions_submitted FROM matches WHERE match_id = %s", (match_id,))
+        row = cur.fetchone()
+    data = (row.get("actions_submitted") if row else None) or {}
+    if not isinstance(data, dict):
+        data = {}
+    for slot in slots:
+        entry = data.get(str(slot)) or {}
+        if not (
+            isinstance(entry, dict)
+            and entry.get("passed")
+            and int(entry.get("turn", -1)) == turn
+        ):
+            return False
+    return True
+
+
 def _all_players_done(conn: psycopg.Connection, match_id: UUID, turn: int) -> bool:
     slots = _joined_slots(conn, match_id)
     if not slots:
         return False
     by_slot = _alive_troop_ids_by_slot(conn, match_id)
+    all_actions_or_pass = True
     for slot in slots:
         if not _player_done(conn, match_id, turn, slot, by_slot.get(slot, set())):
+            all_actions_or_pass = False
+            break
+    if not all_actions_or_pass:
+        return False
+    # explicit pass by everyone ends window immediately (unassigned attacks repelled at resolve)
+    if _all_players_explicitly_passed(conn, match_id, turn):
+        return True
+    # keep assignment window open when attacks are still awaiting assignment
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT 1 FROM attacks
+            WHERE match_id = %s AND turn_number = %s AND status = 'awaiting_assignment'
+            LIMIT 1
+            """,
+            (match_id, turn),
+        )
+        if cur.fetchone() is not None:
             return False
     return True
 
