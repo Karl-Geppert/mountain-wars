@@ -385,20 +385,232 @@ def resolve_attack_simple(
     }
 
 
+def _resolve_contested_group(
+    conn: psycopg.Connection,
+    *,
+    match_id: UUID,
+    turn: int,
+    target: tuple[int, int],
+    attack_ids: list[str],
+) -> list[dict[str, object]]:
+    """Resolve contested-entry attacks on one hex as pairwise sequential (5.7 subset).
+
+    Uses committed troops from attack_troops in deterministic slot order of participants.
+    Per-pair dice are rolled deterministically; if no assignment pairs are available for a
+    participant's attack record, that side cannot resolve pair comparisons in this subset
+    (conservative: no losses from unassigned pairings). Cumulative losses applied immediately.
+    """
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT attack_id, attacker_slot
+            FROM attacks
+            WHERE match_id=%s AND attack_id = ANY(%s)
+            ORDER BY attacker_slot, attack_id
+            """,
+            (match_id, attack_ids),
+        )
+        atk_rows = [dict(r) for r in cur.fetchall()]
+    if not atk_rows:
+        return []
+
+    participants: list[int] = []
+    by_slot: dict[int, dict[str, Any]] = {}
+    for r in atk_rows:
+        slot = int(r["attacker_slot"])
+        if slot not in by_slot:
+            participants.append(slot)
+            by_slot[slot] = {"attack_ids": [], "troops": []}
+        by_slot[slot]["attack_ids"].append(str(r["attack_id"]))
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT troop_id, origin_q, origin_r
+                FROM attack_troops
+                WHERE match_id=%s AND attack_id=%s AND slot=%s
+                ORDER BY troop_id
+                """,
+                (match_id, r["attack_id"], slot),
+            )
+            troops = [dict(x) for x in cur.fetchall()]
+        by_slot[slot]["troops"].extend(troops)
+
+    # dedupe troop records per slot preserving order
+    for slot in participants:
+        seen: set[str] = set()
+        uniq = []
+        for t in by_slot[slot]["troops"]:
+            if t["troop_id"] in seen:
+                continue
+            seen.add(str(t["troop_id"]))
+            uniq.append(t)
+        by_slot[slot]["troops"] = uniq
+
+    committed: dict[int, list[dict[str, Any]]] = {
+        slot: list(by_slot[slot]["troops"]) for slot in participants
+    }
+    # track if a slot has any submitted assignment across its contested attack records
+    has_assignment: dict[int, bool] = {}
+    for slot in participants:
+        assigned = False
+        for aid in by_slot[slot]["attack_ids"]:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT 1 FROM attack_pairs WHERE match_id=%s AND attack_id=%s LIMIT 1",
+                    (match_id, aid),
+                )
+                if cur.fetchone() is not None:
+                    assigned = True
+                    break
+        has_assignment[slot] = assigned
+
+    # pairwise sequential: (s1,s2),(s1,s3),(s2,s3),...
+    for i, sa in enumerate(participants):
+        for sb in participants[i + 1 :]:
+            troops_a = committed.get(sa, [])
+            troops_b = committed.get(sb, [])
+            if not troops_a or not troops_b:
+                continue
+            # per-pair dice based on currently committed troops
+            pair_key = (
+                f"contest:{target[0]}:{target[1]}:{sa}:{sb}:"
+                f"{len(troops_a)}:{len(troops_b)}"
+            )
+            seed = _derived_turn_seed(conn, match_id)
+            dice_a = roll_dice(seed, match_id, turn, pair_key, f"slot_{sa}", len(troops_a))
+            dice_b = roll_dice(seed, match_id, turn, pair_key, f"slot_{sb}", len(troops_b))
+            # without per-pair assignment API, resolve comparisons only when both sides have
+            # some submitted assignment intent on their attack records; otherwise no losses.
+            if not (has_assignment.get(sa) and has_assignment.get(sb)):
+                continue
+            # deterministic index pairing by sorted indices (interim; spec prefers attacker-chosen)
+            pairs = list(zip(range(len(dice_a)), range(len(dice_b)), strict=False))
+            losses_a = 0
+            losses_b = 0
+            for ia, ib in pairs:
+                va = dice_a[ia]
+                vb = dice_b[ib]
+                # contested entry: treat as opposed rolls; ties -> both? spec states pair resolution
+                # "higher number wins... ties SHALL be won by the defender" in general combat, but
+                # contested pairwise is symmetric contest - use no defender bonus and break ties as
+                # mutual no-elimination in this subset except higher wins.
+                if va > vb:
+                    losses_b += 1
+                elif vb > va:
+                    losses_a += 1
+                else:
+                    # tie: no elimination in symmetric contested subset
+                    pass
+            if losses_a:
+                committed[sa] = troops_a[losses_a:]
+            if losses_b:
+                committed[sb] = troops_b[losses_b:]
+
+    survivors = [s for s in participants if committed.get(s)]
+    winner: int | None = survivors[0] if len(survivors) == 1 else None
+
+    results: list[dict[str, object]] = []
+    # apply outcomes: winner occupies target, others return to origin (surviving committed troops)
+    for slot in participants:
+        slot_attack_ids = by_slot[slot]["attack_ids"]
+        surviving = {t["troop_id"] for t in committed.get(slot, [])}
+        all_troops = by_slot[slot]["troops"]
+        with conn.cursor() as cur:
+            for t in all_troops:
+                tid = str(t["troop_id"])
+                if tid in surviving and winner == slot:
+                    cur.execute(
+                        "UPDATE troops SET q=%s, r=%s WHERE match_id=%s AND troop_id=%s",
+                        (target[0], target[1], match_id, tid),
+                    )
+                elif tid in surviving:
+                    cur.execute(
+                        "UPDATE troops SET q=%s, r=%s WHERE match_id=%s AND troop_id=%s",
+                        (int(t["origin_q"]), int(t["origin_r"]), match_id, tid),
+                    )
+                else:
+                    cur.execute(
+                        "UPDATE troops SET alive=FALSE WHERE match_id=%s AND troop_id=%s",
+                        (match_id, tid),
+                    )
+            for aid in slot_attack_ids:
+                status = "resolved"
+                if winner is None or winner != slot:
+                    # repelled/returned if not sole winner occupying
+                    status = "repelled" if not surviving or winner != slot else "resolved"
+                cur.execute(
+                    "UPDATE attacks SET status=%s WHERE match_id=%s AND attack_id=%s",
+                    (status, match_id, aid),
+                )
+        results.append(
+            {
+                "attack_id": slot_attack_ids[0] if slot_attack_ids else None,
+                "status": "resolved" if winner == slot else "repelled",
+                "success": winner == slot,
+                "contested": True,
+                "slot": slot,
+            }
+        )
+    return results
+
+
+def _derived_turn_seed(conn: psycopg.Connection, match_id: UUID) -> int | None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT current_turn_seed, initial_seed FROM matches WHERE match_id=%s",
+            (match_id,),
+        )
+        row = cur.fetchone()
+    if not row:
+        return None
+    seed = row[0] if row[0] is not None else row[1]
+    return int(seed) if seed is not None else None
+
+
 def resolve_pending_attacks_for_turn(
     conn: psycopg.Connection, *, match_id: UUID, turn: int
 ) -> list[dict[str, object]]:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
-            SELECT attack_id FROM attacks
+            SELECT attack_id, kind, target_q, target_r
+            FROM attacks
             WHERE match_id=%s AND turn_number=%s AND status IN ('awaiting_assignment','assigned')
             ORDER BY target_q, target_r, attacker_slot, attack_id
             """,
             (match_id, turn),
         )
-        ids = [r["attack_id"] for r in cur.fetchall()]
-    results = []
+        rows = [dict(r) for r in cur.fetchall()]
+    results: list[dict[str, object]] = []
+    # group contested attacks by target for pairwise resolution
+    grouped: dict[tuple[int, int], list[str]] = {}
+    non_grouped: list[str] = []
+    for r in rows:
+        aid = str(r["attack_id"])
+        if str(r.get("kind")) == "contested":
+            key = (int(r["target_q"]), int(r["target_r"]))
+            grouped.setdefault(key, []).append(aid)
+        else:
+            non_grouped.append(aid)
+    # resolve contested groups first per target in deterministic order
+    for target in sorted(grouped.keys()):
+        results.extend(
+            _resolve_contested_group(
+                conn, match_id=match_id, turn=turn, target=target, attack_ids=grouped[target]
+            )
+        )
+    # resolve remaining attacks in existing deterministic order (re-fetch order for safety)
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT attack_id FROM attacks
+            WHERE match_id=%s AND turn_number=%s AND status IN ('awaiting_assignment','assigned')
+              AND kind <> 'contested'
+            ORDER BY target_q, target_r, attacker_slot, attack_id
+            """,
+            (match_id, turn),
+        )
+        ids = [str(r["attack_id"]) for r in cur.fetchall()]
     for aid in ids:
         results.append(resolve_attack_simple(conn, match_id=match_id, attack_id=aid, turn=turn))
     return results
