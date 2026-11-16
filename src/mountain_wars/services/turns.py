@@ -514,12 +514,11 @@ def _apply_noncombat_resolution(
         if any(m in held for m in movers if frozenset({m, tid}) in swaps):
             held.add(tid)
             continue
-        if not _can_apply_move_intent(info, occ_start, swapping=False):
-            held.add(tid)
-            continue
         slots_moving = {move_intents[m]["slot"] for m in movers if m not in held}
         start_slots = set(occ_start.get(dest, {}).keys())
         mover_slot = info["slot"]
+
+        # occupied-hex attack declaration (move into enemy-occupied hex at start-of-turn)
         if (
             info["action_type"] == "move"
             and len(slots_moving) == 1
@@ -528,7 +527,9 @@ def _apply_noncombat_resolution(
             pool = [
                 m
                 for m in movers
-                if move_intents[m]["slot"] == mover_slot and m not in held and m not in applied
+                if move_intents[m]["slot"] == mover_slot
+                and m not in held
+                and m not in applied
             ]
             if tid not in pool:
                 pool = [tid]
@@ -557,6 +558,11 @@ def _apply_noncombat_resolution(
                     attack_created.add(p)
                     held.add(p)
             continue
+
+        if not _can_apply_move_intent(info, occ_start, swapping=False):
+            held.add(tid)
+            continue
+
         if len(slots_moving) > 1:
             for m in movers:
                 if m not in applied:

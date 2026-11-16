@@ -1,0 +1,146 @@
+"""DB-backed integration tests for M5 combat basics."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+import pytest
+
+from mountain_wars.db.migrate import apply_migrations
+from mountain_wars.services import matches as svc
+from mountain_wars.services import turns as turn_svc
+
+
+def _cleanup_match(conn, match_id: UUID) -> None:
+    for table in [
+        "attack_pairs",
+        "attack_dice",
+        "attack_troops",
+        "attacks",
+        "turn_actions",
+        "intents",
+        "turn_deltas",
+        "troops",
+        "entrenchment_tenure",
+        "designated_capitals",
+        "owned_hex_counters",
+        "hex_state",
+        "match_hex_terrain",
+        "match_players",
+        "worlds",
+        "matches",
+    ]:
+        conn.execute(f"DELETE FROM {table} WHERE match_id = %s", (match_id,))
+
+
+def _create_req(*, seed: int = 99, radius: int = 6, player_count: int = 2, stp: int = 3):
+    return {
+        "world": {"seed": seed, "generator": {"size": radius, "water_ratio": 0.1}},
+        "player_count": player_count,
+        "mode": "domination",
+        "turn_length_seconds": 30,
+        "starting_troops_per_player": stp,
+    }
+
+
+@pytest.mark.db
+def test_attack_move_creates_and_resolves_repelled(db_conn) -> None:
+    apply_migrations(db_conn)
+    b1 = svc.register_bot(db_conn, name="b1")
+    b2 = svc.register_bot(db_conn, name="b2")
+    created = svc.create_match(
+        db_conn,
+        request=_create_req(),
+        creator_bot_id=b1["bot_id"],
+        creator_secret=b1["secret"],
+    )
+    match_id = UUID(created["match_id"])
+    try:
+        j2 = svc.join_match(db_conn, match_id, b2["bot_id"], b2["secret"])
+        auth1 = svc.authenticate_match_token(
+            db_conn, match_id, created["credentials"]["match_token"]
+        )
+        auth2 = svc.authenticate_match_token(db_conn, match_id, j2["credentials"]["match_token"])
+        svc.start_match(db_conn, match_id, auth1)
+
+        s1 = svc.get_state(db_conn, match_id, auth1)
+        s2 = svc.get_state(db_conn, match_id, auth2)
+        attacker = s1["troops"][0]
+        defender_hex = (s2["troops"][0]["hex"]["q"], s2["troops"][0]["hex"]["r"])
+
+        # place attacker adjacent to defender hex (controlled setup)
+        with db_conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT n.q, n.r
+                FROM (
+                  VALUES
+                    (%s,%s+1),(%s,%s-1),(%s+1,%s),(%s-1,%s),(%s+1,%s-1),(%s-1,%s+1)
+                ) AS n(q,r)
+                JOIN match_hex_terrain t ON t.match_id=%s AND t.q=n.q AND t.r=n.r
+                WHERE (t.terrain IN ('land','city') OR (t.terrain='water' AND t.is_ford))
+                  AND NOT (n.q=%s AND n.r=%s)
+                LIMIT 1
+                """,
+                (
+                    defender_hex[0], defender_hex[1], defender_hex[0], defender_hex[1],
+                    defender_hex[0], defender_hex[1], defender_hex[0], defender_hex[1],
+                    defender_hex[0], defender_hex[1], defender_hex[0], defender_hex[1],
+                    match_id, defender_hex[0], defender_hex[1],
+                ),
+            )
+            row = cur.fetchone()
+        assert row is not None
+        adj = (int(row[0]), int(row[1]))
+        with db_conn.cursor() as cur:
+            cur.execute(
+                "UPDATE troops SET q=%s, r=%s WHERE match_id=%s AND troop_id=%s",
+                (adj[0], adj[1], match_id, attacker["troop_id"]),
+            )
+
+        # declare attack move into defender-occupied hex; all others defend/pass for early resolve
+        actions1 = [
+            {
+                "type": "move",
+                "troop_id": attacker["troop_id"],
+                "to": {"q": defender_hex[0], "r": defender_hex[1]},
+            }
+        ]
+        for t in s1["troops"][1:]:
+            actions1.append({"type": "defend", "troop_id": t["troop_id"]})
+        turn_svc.submit_actions(
+            db_conn, match_id=match_id, slot=auth1.slot, actions=actions1, declare_pass=True
+        )
+        actions2 = [{"type": "defend", "troop_id": t["troop_id"]} for t in s2["troops"]]
+        turn_svc.submit_actions(
+            db_conn, match_id=match_id, slot=auth2.slot, actions=actions2, declare_pass=True
+        )
+
+        # attack should have been created and auto-resolved as repelled (no assignment)
+        with db_conn.cursor() as cur:
+            cur.execute(
+                "SELECT attack_id, status, kind FROM attacks WHERE match_id=%s AND turn_number=1",
+                (match_id,),
+            )
+            attacks = cur.fetchall()
+        assert attacks, "expected an attack record"
+        attack_id, status, kind = attacks[0]
+        assert kind == "occupied"
+        assert status in ("resolved", "repelled")
+
+        # unassigned => repelled, attacker returns to origin (adj)
+        after = svc.get_state(db_conn, match_id, auth1)
+        by_id = {t["troop_id"]: t for t in after["troops"]}
+        pos = by_id[attacker["troop_id"]]["hex"]
+        assert (pos["q"], pos["r"]) == adj
+
+        # dice rows exist (server-rolled)
+        with db_conn.cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) FROM attack_dice WHERE match_id=%s AND attack_id=%s",
+                (match_id, attack_id),
+            )
+            row = cur.fetchone()
+        assert row and int(row[0]) > 0
+    finally:
+        _cleanup_match(db_conn, match_id)

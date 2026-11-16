@@ -42,9 +42,11 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 - **Turn integration:** occupied-hex attack moves are detected during resolution and pooled into attack units with deterministic dice rolled from the turn seed.
 - **Resolution (subset):** pending attacks are resolved at turn resolution (unassigned attacks repelled/timeout), with pair comparison (defender wins ties), entrenchment defense bonus (+1 capped at 6 when applicable), troop losses, attacker return-to-origin on failure/repel, and attacker occupation on successful elimination of defenders (simple occupied-hex cases).
 
+- **Tests:** added `tests/test_db_combat_m5.py` covering occupied-hex attack creation, server-rolled dice persistence, and unassigned timeout-repel resolution/outcome.
+
 **Verification:** `ruff`/`mypy` clean; `pytest` passes; DB-marked tests pass with `MOUNTAIN_WARS_TEST_DATABASE_URL` configured.
 
-**Remaining in M5 scope:** full multi-attacker/contested pairwise sequencing and timing, interactive assignment flow within window, timeout/assignment edge cases, entrenchment tenure lifecycle updates, ownership/counter/capital side effects on capture, and API/integration test coverage.
+**Remaining in M5 scope:** full multi-attacker/contested pairwise sequencing and timing, interactive assignment flow within window, timeout/assignment edge cases, entrenchment tenure lifecycle updates, ownership/counter/capital side effects on capture, and broader API/integration test coverage.
 
 ## M2 - Persistence & map I/O (`54c8ac0`)
 **Scope:** `core-game-loop/tasks.md` 3.1–3.5
