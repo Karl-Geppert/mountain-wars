@@ -57,7 +57,7 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 - **Victory/elimination:** basic post-income elimination (0 alive troops), last-player-standing win, and draw on simultaneous elimination; finished matches stop advancing.
 - **2-player capital swap:** detects and applies mutual designated-capital swap at end of resolution before income (basic case).
 
-- **Tests:** added `tests/test_db_economy_m6.py` covering territory income spawning, respawn-before-elimination, and last-player-standing victory.
+- **Tests:** added `tests/test_db_economy_m6.py` covering territory income spawning, enemy-capital income suspension, respawn-before-elimination, last-player-standing victory, and simultaneous-elimination draw.
 
 **Verification:** `ruff`/`mypy` clean; `pytest` passes; DB-marked tests pass with `MOUNTAIN_WARS_TEST_DATABASE_URL` configured.
 

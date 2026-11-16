@@ -219,11 +219,10 @@ def test_last_player_standing_wins(db_conn) -> None:
     )
     match_id = UUID(created["match_id"])
     try:
-        j2 = svc.join_match(db_conn, match_id, b2["bot_id"], b2["secret"])
+        svc.join_match(db_conn, match_id, b2["bot_id"], b2["secret"])
         auth1 = svc.authenticate_match_token(
             db_conn, match_id, created["credentials"]["match_token"]
         )
-        auth2 = svc.authenticate_match_token(db_conn, match_id, j2["credentials"]["match_token"])
         svc.start_match(db_conn, match_id, auth1)
 
         # eliminate p2 by removing troops and giving no income
@@ -254,5 +253,108 @@ def test_last_player_standing_wins(db_conn) -> None:
         assert row[0] == "FINISHED"
         assert int(row[1]) == 1
         assert row[2] == "win"
+    finally:
+        _cleanup_match(db_conn, match_id)
+@pytest.mark.db
+def test_simultaneous_elimination_draw(db_conn) -> None:
+    apply_migrations(db_conn)
+    b1 = svc.register_bot(db_conn, name="b1")
+    b2 = svc.register_bot(db_conn, name="b2")
+    created = svc.create_match(
+        db_conn,
+        request=_create_req(seed=80),
+        creator_bot_id=b1["bot_id"],
+        creator_secret=b1["secret"],
+    )
+    match_id = UUID(created["match_id"])
+    try:
+        svc.join_match(db_conn, match_id, b2["bot_id"], b2["secret"])
+        auth1 = svc.authenticate_match_token(
+            db_conn, match_id, created["credentials"]["match_token"]
+        )
+        svc.start_match(db_conn, match_id, auth1)
+
+        # both players have no troops and no income -> simultaneous elimination draw
+        with db_conn.cursor() as cur:
+            cur.execute("UPDATE troops SET alive=FALSE WHERE match_id=%s", (match_id,))
+            cur.execute(
+                "UPDATE owned_hex_counters SET owned_hexes=0 WHERE match_id=%s AND slot IN (1,2)",
+                (match_id,),
+            )
+
+        # both players are done (no alive troops); trigger resolution
+        turn_svc.resolve_turn_if_ready(db_conn, match_id)
+
+        with db_conn.cursor() as cur:
+            cur.execute(
+                "SELECT state, winner_slot, result FROM matches WHERE match_id=%s",
+                (match_id,),
+            )
+            row = cur.fetchone()
+        assert row is not None
+        assert row[0] == "FINISHED"
+        assert row[1] is None
+        assert row[2] == "draw"
+    finally:
+        _cleanup_match(db_conn, match_id)
+
+
+@pytest.mark.db
+def test_enemy_occupied_capital_suspends_income(db_conn) -> None:
+    apply_migrations(db_conn)
+    b1 = svc.register_bot(db_conn, name="b1")
+    b2 = svc.register_bot(db_conn, name="b2")
+    created = svc.create_match(
+        db_conn,
+        request=_create_req(seed=81),
+        creator_bot_id=b1["bot_id"],
+        creator_secret=b1["secret"],
+    )
+    match_id = UUID(created["match_id"])
+    try:
+        j2 = svc.join_match(db_conn, match_id, b2["bot_id"], b2["secret"])
+        auth1 = svc.authenticate_match_token(
+            db_conn, match_id, created["credentials"]["match_token"]
+        )
+        auth2 = svc.authenticate_match_token(db_conn, match_id, j2["credentials"]["match_token"])
+        svc.start_match(db_conn, match_id, auth1)
+
+        s1 = svc.get_state(db_conn, match_id, auth1)
+        s2 = svc.get_state(db_conn, match_id, auth2)
+        p1_cap = (s1["troops"][0]["hex"]["q"], s1["troops"][0]["hex"]["r"])
+        p2_troop = s2["troops"][0]["troop_id"]
+
+        with db_conn.cursor() as cur:
+            cur.execute(
+                "UPDATE owned_hex_counters SET owned_hexes=6 WHERE match_id=%s AND slot=1",
+                (match_id,),
+            )
+            cur.execute(
+                "UPDATE troops SET q=%s, r=%s WHERE match_id=%s AND troop_id=%s",
+                (p1_cap[0], p1_cap[1], match_id, p2_troop),
+            )
+
+        turn_svc.submit_actions(
+            db_conn,
+            match_id=match_id,
+            slot=auth1.slot,
+            actions=[{"type": "defend", "troop_id": t["troop_id"]} for t in s1["troops"]],
+            declare_pass=True,
+        )
+        turn_svc.submit_actions(
+            db_conn,
+            match_id=match_id,
+            slot=auth2.slot,
+            actions=[{"type": "defend", "troop_id": t["troop_id"]} for t in s2["troops"]],
+            declare_pass=True,
+        )
+
+        with db_conn.cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) FROM troops WHERE match_id=%s AND slot=1 AND alive=TRUE",
+                (match_id,),
+            )
+            row = cur.fetchone()
+        assert row and int(row[0]) == 3
     finally:
         _cleanup_match(db_conn, match_id)
