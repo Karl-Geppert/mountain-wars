@@ -322,7 +322,11 @@ def _validate_action(
 def _joined_slots(conn: psycopg.Connection, match_id: UUID) -> list[int]:
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT slot FROM match_players WHERE match_id = %s ORDER BY slot",
+            """
+            SELECT slot FROM match_players
+            WHERE match_id = %s AND COALESCE(eliminated, FALSE)=FALSE
+            ORDER BY slot
+            """,
             (match_id,),
         )
         return [int(r[0]) for r in cur.fetchall()]
@@ -846,6 +850,12 @@ def resolve_turn_if_ready(
         # reconcile ownership/tenure for hexes affected this turn (basic M5/M6 groundwork)
         affected = effects.get("affected_hexes", []) if isinstance(effects, dict) else []
         _reconcile_hex_control(conn, match_id, turn, affected)
+        economy = _apply_economy_and_victory(conn, match_id, turn)
+        if isinstance(effects, dict):
+            effects["economy"] = economy
+        # if match finished, do not advance to next turn window
+        if economy.get("winner") is not None or economy.get("draw"):
+            return True
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -900,3 +910,135 @@ def maybe_auto_resolve(conn: psycopg.Connection, match_id: UUID) -> bool:
         return resolve_turn_if_ready(conn, match_id)
     except Exception:
         return False
+
+
+def _apply_economy_and_victory(
+    conn: psycopg.Connection, match_id: UUID, turn: int
+) -> dict[str, Any]:
+    """Apply basic income, spawning, elimination, and victory (M6 subset)."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT mp.slot
+            FROM match_players mp
+            WHERE mp.match_id=%s AND COALESCE(mp.eliminated, FALSE)=FALSE
+            ORDER BY mp.slot
+            """,
+            (match_id,),
+        )
+        slots = [int(r["slot"]) for r in cur.fetchall()]
+    if not slots:
+        return {"income": {}, "eliminated": [], "winner": None, "draw": False}
+
+    income_by_slot: dict[int, int] = {}
+    for slot in slots:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT owned_hexes FROM owned_hex_counters WHERE match_id=%s AND slot=%s",
+                (match_id, slot),
+            )
+            row = cur.fetchone()
+        owned = int(row[0]) if row else 0
+        income = owned // 3
+        if income <= 0:
+            income_by_slot[slot] = 0
+            continue
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT q, r FROM designated_capitals WHERE match_id=%s AND slot=%s",
+                (match_id, slot),
+            )
+            cap = cur.fetchone()
+        if not cap:
+            income_by_slot[slot] = 0
+            continue
+        cq, cr = int(cap["q"]), int(cap["r"])
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT 1 FROM troops
+                WHERE match_id=%s AND q=%s AND r=%s AND alive=TRUE AND slot <> %s
+                LIMIT 1
+                """,
+                (match_id, cq, cr, slot),
+            )
+            enemy_present = cur.fetchone() is not None
+        if enemy_present:
+            income_by_slot[slot] = 0
+            continue
+        for i in range(1, income + 1):
+            troop_id = f"t_s{slot}_inc_t{turn}_{i}"
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO troops (match_id, troop_id, slot, q, r, alive, spawned_turn)
+                    VALUES (%s,%s,%s,%s,%s,TRUE,%s)
+                    ON CONFLICT (match_id, troop_id) DO NOTHING
+                    """,
+                    (match_id, troop_id, slot, cq, cr, turn),
+                )
+        income_by_slot[slot] = income
+        _reconcile_hex_control(conn, match_id, turn, [[cq, cr]])
+
+    eliminated_now: list[int] = []
+    for slot in slots:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) FROM troops WHERE match_id=%s AND slot=%s AND alive=TRUE",
+                (match_id, slot),
+            )
+            row = cur.fetchone()
+        alive = int(row[0]) if row else 0
+        if alive == 0:
+            eliminated_now.append(slot)
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE match_players
+                    SET eliminated=TRUE, eliminated_turn=%s
+                    WHERE match_id=%s AND slot=%s
+                    """,
+                    (turn, match_id, slot),
+                )
+
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT mp.slot
+            FROM match_players mp
+            WHERE match_id=%s AND COALESCE(mp.eliminated,FALSE)=FALSE
+            ORDER BY mp.slot
+            """,
+            (match_id,),
+        )
+        remaining = [int(r["slot"]) for r in cur.fetchall()]
+
+    winner = None
+    draw = False
+    finished = False
+    if len(remaining) == 1:
+        winner = remaining[0]
+        finished = True
+    elif len(remaining) == 0 and len(slots) > 0:
+        draw = True
+        finished = True
+
+    if finished:
+        now = _utcnow()
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE matches
+                SET state='FINISHED', finished_at=%s, winner_slot=%s,
+                    result=%s, updated_at=%s
+                WHERE match_id=%s
+                """,
+                (now, winner, ("draw" if draw else "win"), now, match_id),
+            )
+
+    return {
+        "income": income_by_slot,
+        "eliminated": eliminated_now,
+        "winner": winner,
+        "draw": draw,
+    }

@@ -48,6 +48,18 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 
 **Remaining in M5 scope:** full multi-attacker/contested pairwise sequencing and timing, interactive assignment flow within window, timeout/assignment edge cases, entrenchment tenure lifecycle updates, ownership/counter/capital side effects on capture, and broader API/integration test coverage.
 
+### M6 - Economy and game modes (in progress)
+**Scope:** `core-game-loop/tasks.md` 6.1-6.3
+
+**Delivered (subset):**
+- **Schema:** migration `005_economy.sql` adds match/player elimination and result fields.
+- **Income/spawn:** basic post-resolution income (1 troop per 3 owned hexes) spawned at designated capital when not enemy-occupied; spawned troops available in subsequent turns.
+- **Victory/elimination:** basic post-income elimination (0 alive troops), last-player-standing win, and draw on simultaneous elimination; finished matches stop advancing.
+
+**Verification:** `ruff`/`mypy` clean; `pytest` passes; DB-marked tests pass with `MOUNTAIN_WARS_TEST_DATABASE_URL` configured.
+
+**Remaining in M6 scope:** capital suspension/swap nuances (incl. 2-player mutual swap timing), respawn-vs-elimination edge cases, configurable income ratio, and full Domination rule coverage/tests.
+
 ## M2 - Persistence & map I/O (`54c8ac0`)
 **Scope:** `core-game-loop/tasks.md` 3.1–3.5
 
