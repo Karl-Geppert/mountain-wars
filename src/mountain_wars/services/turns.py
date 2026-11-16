@@ -598,11 +598,32 @@ def _apply_noncombat_resolution(
             continue
 
         if len(mover_slots) > 1 and not has_defenders:
-            # contested entry into unoccupied hex: resolved as repel (M5 subset/TODO pairwise)
-            for m in move_movers:
-                held.add(m)
-                processed.add(m)
-                affected.add(move_intents[m]["origin"])
+            # contested entry into unoccupied hex: create contested attack records per slot
+            # (pairwise sequential resolution pending; unassigned => repelled/return)
+            for slot in sorted(mover_slots):
+                pool = [m for m in move_movers if move_intents[m]["slot"] == slot]
+                if not pool or any(p in attack_created for p in pool):
+                    continue
+                origins = {p: move_intents[p]["origin"] for p in pool}
+                combat_svc.create_attack_with_dice(
+                    conn,
+                    match_id=match_id,
+                    turn=turn,
+                    attack_id=new_attack_id(),
+                    attacker_slot=slot,
+                    defender_slot=None,
+                    target=dest,
+                    kind="contested",
+                    attacker_troop_ids=pool,
+                    attacker_origins=origins,
+                    defender_count=0,
+                    turn_seed=turn_seed,
+                )
+                for p in pool:
+                    attack_created.add(p)
+                    held.add(p)
+                    processed.add(p)
+                    affected.add(move_intents[p]["origin"])
             affected.add(dest)
             continue
 

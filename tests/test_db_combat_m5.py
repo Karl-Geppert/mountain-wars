@@ -144,3 +144,116 @@ def test_attack_move_creates_and_resolves_repelled(db_conn) -> None:
         assert row and int(row[0]) > 0
     finally:
         _cleanup_match(db_conn, match_id)
+
+
+@pytest.mark.db
+def test_contested_entry_creates_contested_attacks_and_repels_unassigned(db_conn) -> None:
+    """Two players entering same empty hex create contested attacks; unassigned => repelled."""
+    apply_migrations(db_conn)
+    b1 = svc.register_bot(db_conn, name="b1")
+    b2 = svc.register_bot(db_conn, name="b2")
+    created = svc.create_match(
+        db_conn,
+        request=_create_req(seed=101),
+        creator_bot_id=b1["bot_id"],
+        creator_secret=b1["secret"],
+    )
+    match_id = UUID(created["match_id"])
+    try:
+        j2 = svc.join_match(db_conn, match_id, b2["bot_id"], b2["secret"])
+        auth1 = svc.authenticate_match_token(
+            db_conn, match_id, created["credentials"]["match_token"]
+        )
+        auth2 = svc.authenticate_match_token(db_conn, match_id, j2["credentials"]["match_token"])
+        svc.start_match(db_conn, match_id, auth1)
+
+        s1 = svc.get_state(db_conn, match_id, auth1)
+        s2 = svc.get_state(db_conn, match_id, auth2)
+        t1 = s1["troops"][0]["troop_id"]
+        t2 = s2["troops"][0]["troop_id"]
+
+        # pick a passable empty target and adjacent hexes for both attackers
+        with db_conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT h.q, h.r
+                FROM hex_state h
+                JOIN match_hex_terrain t ON t.match_id=h.match_id AND t.q=h.q AND t.r=h.r
+                WHERE h.match_id=%s AND h.troop_count=0
+                  AND (t.terrain IN ('land','city') OR (t.terrain='water' AND t.is_ford))
+                LIMIT 50
+                """,
+                (match_id,),
+            )
+            candidates = [(int(r[0]), int(r[1])) for r in cur.fetchall()]
+        target = None
+        adj1 = adj2 = None
+        for tq, tr in candidates:
+            with db_conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT n.q, n.r
+                    FROM (
+                      VALUES (%s,%s+1),(%s,%s-1),(%s+1,%s),(%s-1,%s),(%s+1,%s-1),(%s-1,%s+1)
+                    ) AS n(q,r)
+                    JOIN match_hex_terrain t ON t.match_id=%s AND t.q=n.q AND t.r=n.r
+                    WHERE (t.terrain IN ('land','city') OR (t.terrain='water' AND t.is_ford))
+                    """,
+                    (tq, tr, tq, tr, tq, tr, tq, tr, tq, tr, tq, tr, match_id),
+                )
+                nbs = [
+                    (int(r[0]), int(r[1]))
+                    for r in cur.fetchall()
+                    if (int(r[0]), int(r[1])) != (tq, tr)
+                ]
+            if len(nbs) >= 2:
+                target = (tq, tr)
+                adj1, adj2 = nbs[0], nbs[1]
+                break
+        assert target and adj1 and adj2
+
+        with db_conn.cursor() as cur:
+            cur.execute(
+                "UPDATE troops SET q=%s, r=%s WHERE match_id=%s AND troop_id=%s",
+                (adj1[0], adj1[1], match_id, t1),
+            )
+            cur.execute(
+                "UPDATE troops SET q=%s, r=%s WHERE match_id=%s AND troop_id=%s",
+                (adj2[0], adj2[1], match_id, t2),
+            )
+
+        actions1 = [{"type": "move", "troop_id": t1, "to": {"q": target[0], "r": target[1]}}]
+        actions1 += [{"type": "defend", "troop_id": t["troop_id"]} for t in s1["troops"][1:]]
+        actions2 = [{"type": "move", "troop_id": t2, "to": {"q": target[0], "r": target[1]}}]
+        actions2 += [{"type": "defend", "troop_id": t["troop_id"]} for t in s2["troops"][1:]]
+        turn_svc.submit_actions(
+            db_conn, match_id=match_id, slot=auth1.slot, actions=actions1, declare_pass=True
+        )
+        turn_svc.submit_actions(
+            db_conn, match_id=match_id, slot=auth2.slot, actions=actions2, declare_pass=True
+        )
+
+        with db_conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT attack_id, status, kind, attacker_slot
+                FROM attacks
+                WHERE match_id=%s AND turn_number=1
+                ORDER BY attacker_slot
+                """,
+                (match_id,),
+            )
+            attacks = cur.fetchall()
+        assert len(attacks) == 2
+        assert all(r[2] == "contested" for r in attacks)
+        assert all(r[1] in ("resolved", "repelled") for r in attacks)
+
+        after1 = svc.get_state(db_conn, match_id, auth1)
+        after2 = svc.get_state(db_conn, match_id, auth2)
+        pos1 = next(t for t in after1["troops"] if t["troop_id"] == t1)["hex"]
+        pos2 = next(t for t in after2["troops"] if t["troop_id"] == t2)["hex"]
+        # unassigned contested attacks repelled => return to origins
+        assert (pos1["q"], pos1["r"]) == adj1
+        assert (pos2["q"], pos2["r"]) == adj2
+    finally:
+        _cleanup_match(db_conn, match_id)
