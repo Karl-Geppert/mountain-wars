@@ -86,6 +86,18 @@ def test_http_create_join_start_state_and_actions(monkeypatch) -> None:
             )
             assert r.status_code == 200, r.text
 
+            r = client.get(f"/matches/{match_id}")
+            assert r.status_code == 200, r.text
+            info = r.json()
+            assert info["match_id"] == str(match_id)
+            assert info["state"] == "ACTIVE"
+            assert info["result"] in (None, "in_progress")
+
+            r = client.get("/matches", params={"state": "ACTIVE"})
+            assert r.status_code == 200, r.text
+            listed = r.json()["matches"]
+            assert any(x["match_id"] == str(match_id) for x in listed)
+
             r = client.get(
                 f"/matches/{match_id}/state",
                 headers={"Authorization": f"Bearer {m['credentials']['match_token']}"},
