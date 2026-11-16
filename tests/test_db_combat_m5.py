@@ -483,3 +483,187 @@ def test_multiple_attackers_on_occupied_hex_resolve_in_slot_order(db_conn) -> No
         assert all(r[2] in ("resolved", "repelled") for r in rows)
     finally:
         _cleanup_match(db_conn, match_id)
+
+
+@pytest.mark.db
+def test_pooled_attack_rolls_one_die_per_attacking_troop(db_conn) -> None:
+    """5.1/5.2: pooled move into target creates one attack with dice per troop."""
+    apply_migrations(db_conn)
+    b1 = svc.register_bot(db_conn, name="b1")
+    b2 = svc.register_bot(db_conn, name="b2")
+    created = svc.create_match(
+        db_conn,
+        request=_create_req(seed=505, stp=3),
+        creator_bot_id=b1["bot_id"],
+        creator_secret=b1["secret"],
+    )
+    match_id = UUID(created["match_id"])
+    try:
+        j2 = svc.join_match(db_conn, match_id, b2["bot_id"], b2["secret"])
+        auth1 = svc.authenticate_match_token(
+            db_conn, match_id, created["credentials"]["match_token"]
+        )
+        auth2 = svc.authenticate_match_token(db_conn, match_id, j2["credentials"]["match_token"])
+        svc.start_match(db_conn, match_id, auth1)
+
+        s1 = svc.get_state(db_conn, match_id, auth1)
+        s2 = svc.get_state(db_conn, match_id, auth2)
+        def_hex = (s2["troops"][0]["hex"]["q"], s2["troops"][0]["hex"]["r"])
+        with db_conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT n.q, n.r
+                FROM (
+                  VALUES (%s,%s+1),(%s,%s-1),(%s+1,%s),(%s-1,%s),(%s+1,%s-1),(%s-1,%s+1)
+                ) AS n(q,r)
+                JOIN match_hex_terrain t ON t.match_id=%s AND t.q=n.q AND t.r=n.r
+                WHERE (t.terrain IN ('land','city') OR (t.terrain='water' AND t.is_ford))
+                  AND NOT (n.q=%s AND n.r=%s)
+                LIMIT 1
+                """,
+                (
+                    def_hex[0], def_hex[1], def_hex[0], def_hex[1],
+                    def_hex[0], def_hex[1], def_hex[0], def_hex[1],
+                    def_hex[0], def_hex[1], def_hex[0], def_hex[1],
+                    match_id, def_hex[0], def_hex[1],
+                ),
+            )
+            row = cur.fetchone()
+        assert row is not None
+        adj = (int(row[0]), int(row[1]))
+        # add 2 extra troops to create a 5-troop pooled attack
+        extra_ids = ["atk_extra_1", "atk_extra_2"]
+        with db_conn.cursor() as cur:
+            for t in s1["troops"]:
+                cur.execute(
+                    "UPDATE troops SET q=%s, r=%s WHERE match_id=%s AND troop_id=%s",
+                    (adj[0], adj[1], match_id, t["troop_id"]),
+                )
+            for tid in extra_ids:
+                cur.execute(
+                    """
+                    INSERT INTO troops (match_id, troop_id, slot, q, r, alive, spawned_turn)
+                    VALUES (%s,%s,%s,%s,%s,TRUE,1)
+                    """,
+                    (match_id, tid, auth1.slot, adj[0], adj[1]),
+                )
+
+        attackers = [t["troop_id"] for t in s1["troops"]] + extra_ids
+        actions1 = [
+            {
+                "type": "move",
+                "troop_id": tid,
+                "to": {"q": def_hex[0], "r": def_hex[1]},
+            }
+            for tid in attackers
+        ]
+        actions2 = [{"type": "defend", "troop_id": t["troop_id"]} for t in s2["troops"]]
+        turn_svc.submit_actions(
+            db_conn, match_id=match_id, slot=auth1.slot, actions=actions1, declare_pass=True
+        )
+        turn_svc.submit_actions(
+            db_conn, match_id=match_id, slot=auth2.slot, actions=actions2, declare_pass=True
+        )
+
+        with db_conn.cursor() as cur:
+            cur.execute(
+                "SELECT attack_id FROM attacks WHERE match_id=%s AND turn_number=1",
+                (match_id,),
+            )
+            rows = cur.fetchall()
+        assert len(rows) == 1
+        attack_id = rows[0][0]
+        with db_conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM attack_dice
+                WHERE match_id=%s AND attack_id=%s AND side='attacker'
+                """,
+                (match_id, attack_id),
+            )
+            atk_count = int(cur.fetchone()[0])
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM attack_dice
+                WHERE match_id=%s AND attack_id=%s AND side='defender'
+                """,
+                (match_id, attack_id),
+            )
+            def_count = int(cur.fetchone()[0])
+        assert atk_count == 5
+        assert def_count == len(s2["troops"])
+    finally:
+        _cleanup_match(db_conn, match_id)
+
+
+@pytest.mark.db
+def test_assignment_rejects_die_values_and_non_injective_pairs(db_conn) -> None:
+    """5.4: assignment must not contain die values and must be injective."""
+    from mountain_wars.services import combat as combat_svc
+    from mountain_wars.services.matches import ServiceError
+
+    apply_migrations(db_conn)
+    b1 = svc.register_bot(db_conn, name="b1")
+    b2 = svc.register_bot(db_conn, name="b2")
+    created = svc.create_match(
+        db_conn,
+        request=_create_req(seed=606),
+        creator_bot_id=b1["bot_id"],
+        creator_secret=b1["secret"],
+    )
+    match_id = UUID(created["match_id"])
+    try:
+        j2 = svc.join_match(db_conn, match_id, b2["bot_id"], b2["secret"])
+        auth1 = svc.authenticate_match_token(
+            db_conn, match_id, created["credentials"]["match_token"]
+        )
+        auth2 = svc.authenticate_match_token(db_conn, match_id, j2["credentials"]["match_token"])
+        svc.start_match(db_conn, match_id, auth1)
+
+        # direct attack/dice rows for validation-focused test
+        with db_conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO attacks (
+                    match_id, turn_number, attack_id, attacker_slot, defender_slot,
+                    target_q, target_r, kind, status
+                ) VALUES (%s,1,'atk_val',%s,%s,0,0,'occupied','awaiting_assignment')
+                """,
+                (match_id, auth1.slot, auth2.slot),
+            )
+            cur.execute(
+                """
+                INSERT INTO attack_dice (match_id, attack_id, side, die_index, value)
+                VALUES (%s,'atk_val','attacker',0,6),
+                       (%s,'atk_val','attacker',1,5),
+                       (%s,'atk_val','defender',0,4)
+                """,
+                (match_id, match_id, match_id),
+            )
+
+        with pytest.raises(ServiceError) as ei:
+            combat_svc.submit_assignment(
+                db_conn,
+                match_id=match_id,
+                attack_id="atk_val",
+                slot=auth1.slot,
+                pairs=[{"attacker_index": 0, "defender_index": 0, "value": 6}],
+            )
+        assert ei.value.code == "invalid_assignment"
+
+        with pytest.raises(ServiceError) as ei2:
+            combat_svc.submit_assignment(
+                db_conn,
+                match_id=match_id,
+                attack_id="atk_val",
+                slot=auth1.slot,
+                pairs=[
+                    {"attacker_index": 0, "defender_index": 0},
+                    {"attacker_index": 1, "defender_index": 0},
+                ],
+            )
+        assert ei2.value.code == "invalid_assignment"
+    finally:
+        _cleanup_match(db_conn, match_id)
