@@ -57,9 +57,11 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 - **Victory/elimination:** basic post-income elimination (0 alive troops), last-player-standing win, and draw on simultaneous elimination; finished matches stop advancing.
 - **2-player capital swap:** detects and applies mutual designated-capital swap at end of resolution before income (basic case).
 
+- **Tests:** added `tests/test_db_economy_m6.py` covering basic territory income spawning at the designated capital.
+
 **Verification:** `ruff`/`mypy` clean; `pytest` passes; DB-marked tests pass with `MOUNTAIN_WARS_TEST_DATABASE_URL` configured.
 
-**Remaining in M6 scope:** capital suspension/swap nuances (incl. 2-player mutual swap timing), respawn-vs-elimination edge cases, configurable income ratio, and full Domination rule coverage/tests.
+**Remaining in M6 scope:** capital suspension/swap nuances, respawn-vs-elimination edge cases, configurable income ratio, and full Domination rule coverage/tests.
 
 ## M2 - Persistence & map I/O (`54c8ac0`)
 **Scope:** `core-game-loop/tasks.md` 3.1–3.5
