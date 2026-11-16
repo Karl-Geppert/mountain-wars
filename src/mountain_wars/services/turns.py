@@ -507,46 +507,76 @@ def _apply_noncombat_resolution(
             held.update(pair)
 
     attack_created: set[str] = set()
-    for tid, info in move_intents.items():
-        if tid in applied or tid in held:
+    processed: set[str] = set()
+    # process move intents grouped by destination for conflict/attack handling
+    for dest in sorted(dest_to_troops.keys()):
+        movers = [m for m in dest_to_troops[dest] if m in move_intents]
+        if not movers:
             continue
-        dest = info["dest"]
-        movers = dest_to_troops.get(dest, [])
-        if any(m in held for m in movers if frozenset({m, tid}) in swaps):
-            held.add(tid)
+        # skip if all already handled (e.g. swaps)
+        if all(m in applied or m in held or m in processed for m in movers):
             continue
-        slots_moving = {move_intents[m]["slot"] for m in movers if m not in held}
-        start_slots = set(occ_start.get(dest, {}).keys())
-        mover_slot = info["slot"]
+        # exclude troops already in resolved swaps
+        active_movers = [m for m in movers if m not in applied and m not in held]
+        if not active_movers:
+            continue
+        # if any involved in swap pair marked held, be conservative for that troop
+        for m in list(active_movers):
+            if any(frozenset({m, x}) in swaps and x in held for x in movers):
+                held.add(m)
+                processed.add(m)
+        active_movers = [m for m in active_movers if m not in held]
+        if not active_movers:
+            continue
 
-        # occupied-hex attack declaration (move into enemy-occupied hex at start-of-turn)
-        if (
-            info["action_type"] == "move"
-            and len(slots_moving) == 1
-            and any(s != mover_slot for s in start_slots)
+        start_slots = set(occ_start.get(dest, {}).keys())
+        mover_slots = {move_intents[m]["slot"] for m in active_movers}
+        # defenders present at start (not same as any mover slot's friendly merge target context)
+        defender_slots_present = [s for s in start_slots if s not in mover_slots]
+        has_defenders = len(defender_slots_present) > 0
+
+        # retreats targeting this dest (retreat intents) - handle simply
+        retreat_movers = [m for m in active_movers if move_intents[m]["action_type"] == "retreat"]
+        move_movers = [m for m in active_movers if move_intents[m]["action_type"] == "move"]
+        if retreat_movers:
+            # retreat valid only to friendly-occupied (no enemies) at resolution per checks
+            for m in retreat_movers:
+                if not _can_apply_move_intent(move_intents[m], occ_start, swapping=False):
+                    held.add(m)
+                else:
+                    # treat as friendly move if conditions ok and not conflicting
+                    move_movers.append(m)
+                processed.add(m)
+            move_movers = [m for m in move_movers if m not in held and m not in applied]
+
+        if not move_movers:
+            continue
+
+        mover_slots = {move_intents[m]["slot"] for m in move_movers}
+        if has_defenders and all(
+            move_intents[m]["action_type"] == "move" for m in move_movers
         ):
-            pool = [
-                m
-                for m in movers
-                if move_intents[m]["slot"] == mover_slot
-                and m not in held
-                and m not in applied
-            ]
-            if tid not in pool:
-                pool = [tid]
-            defender_slots = [s for s in start_slots if s != mover_slot]
-            defender_slot = defender_slots[0] if defender_slots else None
-            defender_count = sum(
-                len(ids) for s, ids in occ_start.get(dest, {}).items() if s != mover_slot
-            )
-            if pool and not any(p in attack_created for p in pool):
+            # occupied hex: sequential attacks by attacker slot (one attack per slot).
+            # Dice/defender counts use start state; sequential outcomes simplified.
+            for slot in sorted(mover_slots):
+                pool = [m for m in move_movers if move_intents[m]["slot"] == slot]
+                if not pool or any(p in attack_created for p in pool):
+                    continue
+                defender_slot = (
+                    sorted(defender_slots_present)[0] if defender_slots_present else None
+                )
+                defender_count = sum(
+                    len(ids)
+                    for s, ids in occ_start.get(dest, {}).items()
+                    if s in defender_slots_present
+                )
                 origins = {p: move_intents[p]["origin"] for p in pool}
                 combat_svc.create_attack_with_dice(
                     conn,
                     match_id=match_id,
                     turn=turn,
                     attack_id=new_attack_id(),
-                    attacker_slot=mover_slot,
+                    attacker_slot=slot,
                     defender_slot=defender_slot,
                     target=dest,
                     kind="occupied",
@@ -558,26 +588,25 @@ def _apply_noncombat_resolution(
                 for p in pool:
                     attack_created.add(p)
                     held.add(p)
+                    processed.add(p)
                     affected.add(move_intents[p]["origin"])
                 affected.add(dest)
             continue
 
-        if not _can_apply_move_intent(info, occ_start, swapping=False):
-            held.add(tid)
+        if len(mover_slots) > 1 and not has_defenders:
+            # contested entry into unoccupied hex (pending full pairwise contest resolution)
+            for m in move_movers:
+                held.add(m)
+                processed.add(m)
             continue
 
-        if len(slots_moving) > 1:
-            for m in movers:
-                if m not in applied:
-                    held.add(m)
+        # non-attack moves/merges: single slot moving into empty or friendly hex
+        slot = next(iter(mover_slots)) if mover_slots else None
+        if slot is None:
             continue
-        if any(s != mover_slot for s in start_slots) and info["action_type"] == "move":
-            held.add(tid)
-            continue
+        # ensure applicable and no enemy conflict
         group_ok = True
-        for m in movers:
-            if m in held or m in applied:
-                continue
+        for m in move_movers:
             if not _can_apply_move_intent(move_intents[m], occ_start, swapping=False):
                 group_ok = False
                 break
@@ -586,13 +615,14 @@ def _apply_noncombat_resolution(
                 group_ok = False
                 break
         if not group_ok:
-            for m in movers:
-                if m not in applied:
-                    held.add(m)
+            for m in move_movers:
+                held.add(m)
+                processed.add(m)
             continue
-        for m in movers:
-            if m not in held:
+        for m in move_movers:
+            if m not in held and m not in applied:
                 applied.add(m)
+                processed.add(m)
 
     moved = 0
     for tid in applied:

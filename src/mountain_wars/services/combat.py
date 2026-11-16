@@ -393,7 +393,7 @@ def resolve_pending_attacks_for_turn(
             """
             SELECT attack_id FROM attacks
             WHERE match_id=%s AND turn_number=%s AND status IN ('awaiting_assignment','assigned')
-            ORDER BY attack_id
+            ORDER BY target_q, target_r, attacker_slot, attack_id
             """,
             (match_id, turn),
         )
