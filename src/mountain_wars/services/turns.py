@@ -489,6 +489,7 @@ def _apply_noncombat_resolution(
 
     applied: set[str] = set()
     held: set[str] = set()
+    affected: set[tuple[int, int]] = set()
 
     for pair in swaps:
         a, b = sorted(pair)
@@ -557,6 +558,8 @@ def _apply_noncombat_resolution(
                 for p in pool:
                     attack_created.add(p)
                     held.add(p)
+                    affected.add(move_intents[p]["origin"])
+                affected.add(dest)
             continue
 
         if not _can_apply_move_intent(info, occ_start, swapping=False):
@@ -595,12 +598,15 @@ def _apply_noncombat_resolution(
     for tid in applied:
         info = move_intents[tid]
         dest = info["dest"]
+        origin = info["origin"]
         with conn.cursor() as cur:
             cur.execute(
                 "UPDATE troops SET q=%s, r=%s WHERE match_id=%s AND troop_id=%s",
                 (dest[0], dest[1], match_id, tid),
             )
         moved += 1
+        affected.add(origin)
+        affected.add(dest)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -629,6 +635,7 @@ def _apply_noncombat_resolution(
             [t for t in all_ids if t in held or (t in move_intents and t not in applied)]
         ),
         "attacks_created": len({p for p in attack_created}),
+        "affected_hexes": [list(h) for h in sorted(affected)],
     }
 
 
@@ -653,6 +660,131 @@ def _can_apply_move_intent(
             return False
         return True
     return False
+
+
+def _reconcile_hex_control(
+    conn: psycopg.Connection, match_id: UUID, turn: int, affected_hexes: list[Any]
+) -> None:
+    seen: set[tuple[int, int]] = set()
+    for item in affected_hexes or []:
+        if not isinstance(item, (list, tuple)) or len(item) != 2:
+            continue
+        q, r = int(item[0]), int(item[1])
+        if (q, r) in seen:
+            continue
+        seen.add((q, r))
+        # alive occupants by slot
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT slot, COUNT(*) AS cnt
+                FROM troops
+                WHERE match_id=%s AND q=%s AND r=%s AND alive=TRUE
+                GROUP BY slot
+                """,
+                (match_id, q, r),
+            )
+            rows = cur.fetchall()
+        counts = {int(s): int(c) for (s, c) in rows}
+        total = sum(counts.values())
+        new_owner: int | None
+        if len(counts) == 1:
+            new_owner = next(iter(counts.keys()))
+        else:
+            # none or contested/multi-slot occupancy -> no single controller
+            new_owner = None
+
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT owner_slot FROM hex_state WHERE match_id=%s AND q=%s AND r=%s FOR UPDATE",
+                (match_id, q, r),
+            )
+            row = cur.fetchone()
+            if row is None:
+                continue
+            old_owner = row[0]
+            old_owner_i = int(old_owner) if old_owner is not None else None
+
+        # update owner/counters if changed
+        if old_owner_i != new_owner:
+            # adjust counters
+            if old_owner_i is not None:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE owned_hex_counters
+                        SET owned_hexes = GREATEST(owned_hexes - 1, 0)
+                        WHERE match_id=%s AND slot=%s
+                        """,
+                        (match_id, old_owner_i),
+                    )
+            if new_owner is not None:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE owned_hex_counters
+                        SET owned_hexes = owned_hexes + 1
+                        WHERE match_id=%s AND slot=%s
+                        """,
+                        (match_id, new_owner),
+                    )
+            # tenure reset on loss/change of control
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM entrenchment_tenure WHERE match_id=%s AND q=%s AND r=%s",
+                    (match_id, q, r),
+                )
+            if new_owner is not None:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO entrenchment_tenure (
+                            match_id, q, r, controlling_slot, control_start_turn
+                        )
+                        VALUES (%s,%s,%s,%s,%s)
+                        ON CONFLICT (match_id, q, r, controlling_slot)
+                        DO UPDATE SET control_start_turn = EXCLUDED.control_start_turn
+                        """,
+                        (match_id, q, r, new_owner, turn),
+                    )
+        else:
+            # if newly controlled (e.g. was null) ensure tenure exists
+            if new_owner is not None:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT 1 FROM entrenchment_tenure
+                        WHERE match_id=%s AND q=%s AND r=%s AND controlling_slot=%s
+                        """,
+                        (match_id, q, r, new_owner),
+                    )
+                    if cur.fetchone() is None:
+                        cur.execute(
+                            """
+                            INSERT INTO entrenchment_tenure (
+                                match_id, q, r, controlling_slot, control_start_turn
+                            )
+                            VALUES (%s,%s,%s,%s,%s)
+                            """,
+                            (match_id, q, r, new_owner, turn),
+                        )
+            else:
+                # no controller -> no tenure
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "DELETE FROM entrenchment_tenure WHERE match_id=%s AND q=%s AND r=%s",
+                        (match_id, q, r),
+                    )
+
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE hex_state
+                SET owner_slot=%s, troop_count=%s, updated_turn=%s
+                WHERE match_id=%s AND q=%s AND r=%s
+                """,
+                (new_owner, total, turn, match_id, q, r),
+            )
 
 
 def resolve_turn_if_ready(
@@ -681,6 +813,9 @@ def resolve_turn_if_ready(
         )
         if isinstance(effects, dict):
             effects["combat"] = combat_results
+        # reconcile ownership/tenure for hexes affected this turn (basic M5/M6 groundwork)
+        affected = effects.get("affected_hexes", []) if isinstance(effects, dict) else []
+        _reconcile_hex_control(conn, match_id, turn, affected)
         with conn.cursor() as cur:
             cur.execute(
                 """
