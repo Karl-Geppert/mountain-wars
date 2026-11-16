@@ -260,6 +260,118 @@ def test_contested_entry_creates_contested_attacks_and_repels_unassigned(db_conn
 
 
 @pytest.mark.db
+def test_three_way_contested_unassigned_repels_all(db_conn) -> None:
+    """5.7 subset: 3-way contested entry with no resolved pair losses repels all."""
+    apply_migrations(db_conn)
+    bots = [svc.register_bot(db_conn, name=f"b{i}") for i in range(1, 4)]
+    created = svc.create_match(
+        db_conn,
+        request=_create_req(seed=909, player_count=3),
+        creator_bot_id=bots[0]["bot_id"],
+        creator_secret=bots[0]["secret"],
+    )
+    match_id = UUID(created["match_id"])
+    try:
+        j2 = svc.join_match(db_conn, match_id, bots[1]["bot_id"], bots[1]["secret"])
+        j3 = svc.join_match(db_conn, match_id, bots[2]["bot_id"], bots[2]["secret"])
+        auths = [
+            svc.authenticate_match_token(db_conn, match_id, created["credentials"]["match_token"]),
+            svc.authenticate_match_token(db_conn, match_id, j2["credentials"]["match_token"]),
+            svc.authenticate_match_token(db_conn, match_id, j3["credentials"]["match_token"]),
+        ]
+        svc.start_match(db_conn, match_id, auths[0])
+
+        states = [svc.get_state(db_conn, match_id, a) for a in auths]
+        troop_ids = [s["troops"][0]["troop_id"] for s in states]
+
+        with db_conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT h.q, h.r
+                FROM hex_state h
+                JOIN match_hex_terrain t ON t.match_id=h.match_id AND t.q=h.q AND t.r=h.r
+                WHERE h.match_id=%s AND h.troop_count=0
+                  AND (t.terrain IN ('land','city') OR (t.terrain='water' AND t.is_ford))
+                LIMIT 80
+                """,
+                (match_id,),
+            )
+            candidates = [(int(r[0]), int(r[1])) for r in cur.fetchall()]
+
+        target = None
+        adjs: list[tuple[int, int]] = []
+        for tq, tr in candidates:
+            with db_conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT n.q, n.r
+                    FROM (
+                      VALUES (%s,%s+1),(%s,%s-1),(%s+1,%s),(%s-1,%s),(%s+1,%s-1),(%s-1,%s+1)
+                    ) AS n(q,r)
+                    JOIN match_hex_terrain t ON t.match_id=%s AND t.q=n.q AND t.r=n.r
+                    WHERE (t.terrain IN ('land','city') OR (t.terrain='water' AND t.is_ford))
+                    """,
+                    (tq, tr, tq, tr, tq, tr, tq, tr, tq, tr, tq, tr, match_id),
+                )
+                nbs = [
+                    (int(r[0]), int(r[1]))
+                    for r in cur.fetchall()
+                    if (int(r[0]), int(r[1])) != (tq, tr)
+                ]
+            uniq = []
+            for n in nbs:
+                if n not in uniq:
+                    uniq.append(n)
+            if len(uniq) >= 3:
+                target = (tq, tr)
+                adjs = uniq[:3]
+                break
+        assert target and len(adjs) == 3
+
+        for tid, pos in zip(troop_ids, adjs, strict=True):
+            with db_conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE troops SET q=%s, r=%s WHERE match_id=%s AND troop_id=%s",
+                    (pos[0], pos[1], match_id, tid),
+                )
+
+        for i, auth in enumerate(auths):
+            acts = [
+                {
+                    "type": "move",
+                    "troop_id": troop_ids[i],
+                    "to": {"q": target[0], "r": target[1]},
+                }
+            ]
+            for t in states[i]["troops"][1:]:
+                acts.append({"type": "defend", "troop_id": t["troop_id"]})
+            turn_svc.submit_actions(
+                db_conn, match_id=match_id, slot=auth.slot, actions=acts, declare_pass=True
+            )
+
+        with db_conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT kind, status FROM attacks
+                WHERE match_id=%s AND turn_number=1
+                ORDER BY attacker_slot
+                """,
+                (match_id,),
+            )
+            attacks = cur.fetchall()
+        assert len(attacks) == 3
+        assert all(r[0] == "contested" for r in attacks)
+        assert all(r[1] in ("resolved", "repelled") for r in attacks)
+
+        for i, auth in enumerate(auths):
+            after = svc.get_state(db_conn, match_id, auth)
+            pos = next(t for t in after["troops"] if t["troop_id"] == troop_ids[i])["hex"]
+            assert (pos["q"], pos["r"]) == adjs[i]
+    finally:
+        _cleanup_match(db_conn, match_id)
+
+
+@pytest.mark.db
 def test_entrenchment_bonus_applied_in_resolve_attack_simple(db_conn) -> None:
     """Direct combat resolution applies +1 defense bonus (capped at 6) when entrenched."""
     from mountain_wars.services import combat as combat_svc
