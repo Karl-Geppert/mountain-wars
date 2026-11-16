@@ -84,3 +84,26 @@ def get_state(
     token = _bearer_token(authorization)
     auth = svc.authenticate_match_token(conn, match_id, token)
     return svc.get_state(conn, match_id, auth)
+
+
+@router.get("/matches/{match_id}/spectator-token")
+def get_spectator_token(
+    match_id: UUID,
+    authorization: str | None = Header(default=None),
+    conn: psycopg.Connection = Depends(db_conn),
+) -> dict:
+    token = _bearer_token(authorization)
+    auth = svc.authenticate_match_token(conn, match_id, token)
+    return svc.get_or_mint_spectator_token(conn, match_id, auth)
+
+
+@router.post("/matches/{match_id}/spectator-token")
+def rotate_spectator_token(
+    match_id: UUID,
+    payload: dict[str, Any] | None = None,
+    authorization: str | None = Header(default=None),
+    conn: psycopg.Connection = Depends(db_conn),
+) -> dict:
+    token = _bearer_token(authorization)
+    auth = svc.authenticate_match_token(conn, match_id, token)
+    return svc.rotate_spectator_token(conn, match_id, auth)

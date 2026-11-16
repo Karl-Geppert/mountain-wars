@@ -116,6 +116,23 @@ def test_http_create_join_start_state_and_actions(monkeypatch) -> None:
             assert r.status_code == 200, r.text
             body = r.json()
             assert any(a["troop_id"] == troop_id for a in body.get("accepted", []))
+
+            # spectator token (creator-only): get/mint and rotate
+            r = client.get(
+                f"/matches/{match_id}/spectator-token",
+                headers={"Authorization": f"Bearer {m['credentials']['match_token']}"},
+            )
+            assert r.status_code == 200, r.text
+            stok = r.json()["spectator_token"]
+            assert stok
+            r = client.post(
+                f"/matches/{match_id}/spectator-token",
+                json={},
+                headers={"Authorization": f"Bearer {m['credentials']['match_token']}"},
+            )
+            assert r.status_code == 200, r.text
+            stok2 = r.json()["spectator_token"]
+            assert stok2 and stok2 != stok
         finally:
             if match_id is not None:
                 _cleanup_match(conn, match_id)

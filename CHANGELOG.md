@@ -4,8 +4,14 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 
 ## [Unreleased]
 
-### M3 — Match lifecycle & identity (in progress, `777a0b9`)
-**Scope:** `core-game-loop/tasks.md` 14.1–14.6, 8.2–8.4, 4.1 (minimal)
+### M8 / War-room (in progress)
+**Scope:** spectator access (Policy A, creator-minted per-match token)
+
+- **Schema/API:** migration `006_spectator.sql` adds `matches.spectator_token` fields; added creator-only `GET/POST /matches/{match_id}/spectator-token` endpoints to mint/retrieve and rotate spectator tokens with audit logging.
+- **Tests:** extended `tests/test_api_http_db.py` to verify spectator token mint and rotation flow.
+
+### M3 - Match lifecycle & identity (in progress, `777a0b9`)
+**Scope:** `core-game-loop/tasks.md` 14.1-14.6, 8.2-8.4, 4.1 (minimal)
 
 - **Tests:** added `tests/test_db_concurrent_matches.py` covering concurrent match isolation (`14.7`) and `tests/test_api_http_db.py` covering HTTP create/join/start/state/action flow, verified with DB tests.
 - **Isolation hardening:** audited match-scoped persistence queries/index usage and confirmed rate-limit keys are match-scoped (`14.4`, `14.5`).

@@ -22,6 +22,11 @@ def new_match_id() -> uuid.UUID:
     return uuid.uuid4()
 
 
+def new_spectator_token(match_id: str) -> str:
+    short = match_id.replace("-", "")[:8]
+    return f"stok_{short}_{secrets.token_hex(8)}"
+
+
 def new_attack_id() -> str:
     return f"atk_{secrets.token_hex(4)}"
 

@@ -12,11 +12,13 @@ import psycopg
 from psycopg.rows import dict_row
 
 from mountain_wars.db.persistence import bulk_load_world_definition, initialize_match_state
+from mountain_wars.logging import get_logger
 from mountain_wars.services.ids import (
     new_bot_id,
     new_bot_secret,
     new_match_id,
     new_match_token,
+    new_spectator_token,
     player_id_for_slot,
 )
 from mountain_wars.world.coords import AxialCoord, hex_distance, in_bounds, in_bounds_neighbors
@@ -580,3 +582,72 @@ def get_state(conn: psycopg.Connection, match_id: UUID, auth: AuthContext) -> di
         "troops": own_troops,
         "visible_hexes": visible_hexes,
     }
+
+
+def _require_creator(auth: AuthContext) -> None:
+    if auth.role != "creator":
+        raise ServiceError(
+            403, "not_creator", "Only the match creator may manage the spectator token"
+        )
+
+
+def get_or_mint_spectator_token(
+    conn: psycopg.Connection, match_id: UUID, auth: AuthContext
+) -> dict[str, Any]:
+    _require_creator(auth)
+    logger = get_logger("mountain_wars.spectator")
+    with conn.transaction():
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT spectator_token FROM matches WHERE match_id=%s FOR UPDATE",
+                (match_id,),
+            )
+            row = cur.fetchone()
+        if not row:
+            raise ServiceError(404, "not_found", "Match not found")
+        token = row.get("spectator_token")
+        minted = False
+        if not token:
+            token = new_spectator_token(str(match_id))
+            minted = True
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE matches
+                    SET spectator_token=%s, spectator_token_created_at=%s, updated_at=%s
+                    WHERE match_id=%s
+                    """,
+                    (token, _utcnow(), _utcnow(), match_id),
+                )
+        logger.info(
+            "spectator_token_access",
+            extra={"match_id": str(match_id), "actor_slot": auth.slot, "minted": minted},
+        )
+    return {"match_id": str(match_id), "spectator_token": token}
+
+
+def rotate_spectator_token(
+    conn: psycopg.Connection, match_id: UUID, auth: AuthContext
+) -> dict[str, Any]:
+    _require_creator(auth)
+    logger = get_logger("mountain_wars.spectator")
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM matches WHERE match_id=%s FOR UPDATE", (match_id,))
+            if cur.fetchone() is None:
+                raise ServiceError(404, "not_found", "Match not found")
+        token = new_spectator_token(str(match_id))
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE matches
+                SET spectator_token=%s, spectator_token_created_at=%s, updated_at=%s
+                WHERE match_id=%s
+                """,
+                (token, _utcnow(), _utcnow(), match_id),
+            )
+        logger.info(
+            "spectator_token_rotated",
+            extra={"match_id": str(match_id), "actor_slot": auth.slot},
+        )
+    return {"match_id": str(match_id), "spectator_token": token}
