@@ -598,10 +598,12 @@ def _apply_noncombat_resolution(
             continue
 
         if len(mover_slots) > 1 and not has_defenders:
-            # contested entry into unoccupied hex (pending full pairwise contest resolution)
+            # contested entry into unoccupied hex: resolved as repel (M5 subset/TODO pairwise)
             for m in move_movers:
                 held.add(m)
                 processed.add(m)
+                affected.add(move_intents[m]["origin"])
+            affected.add(dest)
             continue
 
         # non-attack moves/merges: single slot moving into empty or friendly hex
