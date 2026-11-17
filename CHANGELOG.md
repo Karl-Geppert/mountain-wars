@@ -4,6 +4,15 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 
 ## [Unreleased]
 
+### M6 — economy and victory completed (tasks 6.1–6.3, 8.5)
+**Scope:** income, capital suspension/swap, domination victory/draw; combat reconcile fix
+
+- **Income (6.1):** `owned_hexes // 3` troops spawn at the current designated capital during the income step (after intent resolution, ownership reconciliation, and any 2p mutual capital swap); enemy presence at the capital suspends income. New tests: capture→hold→regain arc (real staged combat with forced dice — captured capital yields zero income while held, regained capital resumes it; match stays ACTIVE throughout, ownership/counters flip with each capture), suspension lifted when the occupier vacates, and 2p mutual capital swap (designated capitals exchange, income spawns at the NEW capitals, `capital_swap_2p` recorded in the turn delta effects) plus non-mutual occupation leaving capitals unchanged.
+- **Victory/draw (6.2/6.3):** already-implemented paths verified by existing tests — capital capture is income denial (not instant win), post-income elimination, respawn before elimination, last-player-standing win, and simultaneous-elimination draw.
+- **Combat reconcile fix (M5/M6 interface):** combat steps resolved mid-window via assignment submission never flowed through the window-close loop, so captured hexes' ownership/counters/entrenchment tenure were never reconciled. `resolve_pending_contests_for_turn` now seeds its affected hexes with every contest target and committed-troop origin of the turn (idempotent), so mid-window captures flip `hex_state` ownership immediately at resolution.
+- **Audit tick (8.5):** attack units from move actions with server-assigned attack_ids, contested entries into empty hexes, and multi-attacker slot-order sequencing were already covered by the M5 combat test suite; ticked after audit.
+- **Tests:** `tests/test_db_economy_m6.py` extended (4 new tests). Full suite: 68 passed; ruff/mypy clean.
+
 ### M4 — turn engine completed (tasks 4.1–4.6)
 **Scope:** lifecycle, intake limits, validation breadth, seed disclosure, AFK defaults, income actionability
 

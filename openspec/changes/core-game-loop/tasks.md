@@ -48,9 +48,9 @@
 
 ## 6. Economy and game modes
 
-- [ ] 6.1 Implement territory income in the pipeline's income step (1 troop per 3 occupied hexes, configurable, after intent resolution/ownership updates and any 2p mutual capital swap), capital spawning at current designated capital, and enemy-capital suspension (lifted on re-invade or vacate); verify tests cover a 7-hex player receiving 2 troops (actionable next turn), a captured/held capital yielding zero, suspension lifted when vacated, 2p mutual swap with normal income after swap, and spawned troops not acting in the award turn
-- [ ] 6.2 Implement Domination victory (v1, sudden_death TODO): capital capture as income denial (not instant win), 2-player mutual capital swap at end of step 2, elimination at 0 troops after income (respawn possible if eligible), and last-player-standing win; verify tests cover capture/hold/regain, 2p mutual swap, non-mutual no-swap, post-income elimination, respawn before elimination, and last-standing victory
-- [ ] 6.3 Implement draw on simultaneous total elimination/mutual annihilation (all remaining players 0 troops after income in same turn); verify a simultaneous wipe ends the match in a draw with no winner
+- [x] 6.1 Implement territory income in the pipeline's income step (1 troop per 3 occupied hexes, configurable, after intent resolution/ownership updates and any 2p mutual capital swap), capital spawning at current designated capital, and enemy-capital suspension (lifted on re-invade or vacate); verify tests cover a 7-hex player receiving 2 troops (actionable next turn), a captured/held capital yielding zero, suspension lifted when vacated, 2p mutual swap with normal income after swap, and spawned troops not acting in the award turn
+- [x] 6.2 Implement Domination victory (v1, sudden_death TODO): capital capture as income denial (not instant win), 2-player mutual capital swap at end of step 2, elimination at 0 troops after income (respawn possible if eligible), and last-player-standing win; verify tests cover capture/hold/regain, 2p mutual swap, non-mutual no-swap, post-income elimination, respawn before elimination, and last-standing victory
+- [x] 6.3 Implement draw on simultaneous total elimination/mutual annihilation (all remaining players 0 troops after income in same turn); verify a simultaneous wipe ends the match in a draw with no winner
 
 ## 7. Fog of war
 
@@ -64,7 +64,7 @@
 - [ ] 8.2 Implement per-bot authentication and authorization (per-match credentials, troop ownership by troop_id); verify a test rejects a player-A bot acting on a player-B troop and rejects cross-match credentials
 - [x] 8.3 Implement bot registration (persistent bot_id and secret) and per-match credential issuance bound to (bot, match, slot); verify the same bot_id is reported across matches with distinct per-match credentials
 - [x] 8.4 Implement POST /matches/{match_id}/join (LOBBY only, available slot, bind bot_id and return per-match credentials), POST /matches/{match_id}/start (creator-only, minimum 2 players), and lobby expiry to CANCELLED (default 24h); verify join/start rejections and expiry of stale lobbies
-- [ ] 8.5 Verify attack units form from move actions with server-assigned attack_ids, including contested entries into empty hexes and multi-attacker sequencing cases as specified
+- [x] 8.5 Verify attack units form from move actions with server-assigned attack_ids, including contested entries into empty hexes and multi-attacker sequencing cases as specified
 
 ## 9. War-room viewer
 

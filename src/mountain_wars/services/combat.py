@@ -958,6 +958,34 @@ def resolve_pending_contests_for_turn(
     """Resolve every active contest's pending steps with timeout/forfeit rules."""
     results: list[dict[str, Any]] = []
     affected: set[tuple[int, int]] = set()
+    # Hexes whose occupants combat may have changed this turn: every contest
+    # target plus every committed troop's origin. Steps that resolved mid-window
+    # (via assignment submission) never pass through the window-close loop below,
+    # so resolve-time reconciliation needs this full coverage (reconcile is
+    # idempotent for hexes whose ownership did not change).
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT target_q, target_r FROM combat_contests
+            WHERE match_id=%s AND turn_number=%s
+            """,
+            (match_id, turn),
+        )
+        for r in cur.fetchall():
+            affected.add((int(r[0]), int(r[1])))
+        cur.execute(
+            """
+            SELECT DISTINCT at.origin_q, at.origin_r
+            FROM attack_troops at
+            JOIN attacks a ON a.match_id=at.match_id AND a.attack_id=at.attack_id
+            JOIN combat_contests c
+              ON c.match_id=a.match_id AND c.contest_id=a.contest_id
+            WHERE c.match_id=%s AND c.turn_number=%s
+            """,
+            (match_id, turn),
+        )
+        for r in cur.fetchall():
+            affected.add((int(r[0]), int(r[1])))
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
