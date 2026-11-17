@@ -246,3 +246,73 @@ def test_http_attack_dice_and_assignment_endpoints(monkeypatch) -> None:
             if match_id is not None:
                 _cleanup_match(conn, match_id)
             get_settings.cache_clear()
+
+
+@pytest.mark.db
+def test_http_rate_limit_429_on_burst_exceeded(monkeypatch) -> None:
+    """4.2: bot turn-interaction endpoints enforce 10 req/s sustained, burst 20."""
+    test_url = os.environ.get("MOUNTAIN_WARS_TEST_DATABASE_URL") or os.environ.get(
+        "TEST_DATABASE_URL"
+    )
+    if not test_url:
+        pytest.skip("MOUNTAIN_WARS_TEST_DATABASE_URL not set")
+    monkeypatch.setenv("MOUNTAIN_WARS_DATABASE_URL", test_url)
+    get_settings.cache_clear()
+
+    with psycopg.connect(test_url, autocommit=True) as conn:
+        apply_migrations(conn)
+        client = TestClient(app)
+        match_id: UUID | None = None
+        try:
+            b1 = client.post("/bots/register", json={"name": "rl1"}).json()
+            b2 = client.post("/bots/register", json={"name": "rl2"}).json()
+            m = client.post(
+                "/matches",
+                json={
+                    "bot_id": b1["bot_id"],
+                    "secret": b1["secret"],
+                    "world": {"seed": 322, "generator": {"size": 6, "water_ratio": 0.1}},
+                    "player_count": 2,
+                    "mode": "domination",
+                    "turn_length_seconds": 30,
+                    "starting_troops_per_player": 3,
+                },
+            ).json()
+            match_id = UUID(m["match_id"])
+            j2 = client.post(
+                f"/matches/{match_id}/join",
+                json={"bot_id": b2["bot_id"], "secret": b2["secret"]},
+            ).json()
+            assert "credentials" in j2
+            client.post(
+                f"/matches/{match_id}/start",
+                headers={"Authorization": f"Bearer {m['credentials']['match_token']}"},
+            )
+            headers = {"Authorization": f"Bearer {m['credentials']['match_token']}"}
+
+            # sustained excess eventually exceeds the bucket: 429 within a bounded burst
+            statuses = []
+            for _ in range(60):
+                r = client.post(
+                    f"/matches/{match_id}/turn/actions",
+                    json={"actions": []},
+                    headers=headers,
+                )
+                statuses.append(r.status_code)
+                if r.status_code == 429:
+                    assert r.json()["error"]["code"] == "rate_limit"
+                    break
+            assert statuses[0] == 200
+            assert 429 in statuses, statuses
+
+            # a different credential has its own bucket (per-credential limiting)
+            r = client.post(
+                f"/matches/{match_id}/turn/actions",
+                json={"actions": []},
+                headers={"Authorization": f"Bearer {j2['credentials']['match_token']}"},
+            )
+            assert r.status_code != 429
+        finally:
+            if match_id is not None:
+                _cleanup_match(conn, match_id)
+            get_settings.cache_clear()

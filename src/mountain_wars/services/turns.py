@@ -27,6 +27,7 @@ class TroopInfo:
     q: int
     r: int
     alive: bool
+    spawned_turn: int = 0
 
 
 def _load_match_turn_context(conn: psycopg.Connection, match_id: UUID) -> dict[str, Any]:
@@ -57,7 +58,7 @@ def _load_world_radius(conn: psycopg.Connection, match_id: UUID) -> int:
 def _load_troops(conn: psycopg.Connection, match_id: UUID) -> dict[str, TroopInfo]:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            "SELECT troop_id, slot, q, r, alive FROM troops WHERE match_id = %s",
+            "SELECT troop_id, slot, q, r, alive, spawned_turn FROM troops WHERE match_id = %s",
             (match_id,),
         )
         rows = cur.fetchall()
@@ -68,6 +69,7 @@ def _load_troops(conn: psycopg.Connection, match_id: UUID) -> dict[str, TroopInf
             q=int(r["q"]),
             r=int(r["r"]),
             alive=bool(r["alive"]),
+            spawned_turn=int(r["spawned_turn"]),
         )
         for r in rows
     }
@@ -193,6 +195,17 @@ def submit_actions(
                         "type": action_type,
                         "code": "invalid_action",
                         "message": "Troop not found or not owned",
+                    }
+                )
+                continue
+            if troop.spawned_turn > turn:
+                # income-spawned troops (4.6) are not actionable in the turn they spawn
+                rejected.append(
+                    {
+                        "troop_id": troop_id,
+                        "type": action_type,
+                        "code": "not_actionable_yet",
+                        "message": "Troop is not actionable until the turn after it spawns",
                     }
                 )
                 continue

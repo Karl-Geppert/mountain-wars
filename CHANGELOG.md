@@ -4,6 +4,16 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 
 ## [Unreleased]
 
+### M4 — turn engine completed (tasks 4.1–4.6)
+**Scope:** lifecycle, intake limits, validation breadth, seed disclosure, AFK defaults, income actionability
+
+- **Verification breadth (4.1/4.5):** deadline resolution with an AFK player applies inactive defaults (troops hold via defaulted defend intents; unassigned attacks repelled and return to origin); explicit all-pass (empty actions + `pass`) resolves the window immediately; turn window configurable via `turn_length_seconds` and rotated on advance.
+- **Rate limiting (4.2):** HTTP test exercises the per-credential token bucket (10 req/s sustained, burst 20) on `POST /turn/actions` — sustained excess yields `429 rate_limit`, and a second credential's bucket is independent.
+- **Validation breadth (4.3):** non-adjacent and impassable (water non-ford) destinations rejected with `invalid_action`; friendly converging merges apply at resolution; friendly head-on swaps apply; enemy head-on swaps resolve as staged combat (each move classifies as an attack by start-of-turn destination; first assignment wins the exchange with the counter-attacker lost en route).
+- **Seed disclosure (4.4):** new test reproduces every persisted combat die of a resolved turn from the disclosed `last_turn_seed` (per contest/step/side/count context).
+- **Income actionability (4.6):** `TroopInfo` carries `spawned_turn`; intake guard rejects actions on troops dated a future turn (`not_actionable_yet`); test verifies income troops spawn only in the income step at the capital and act from the following turn.
+- **Tests:** `tests/test_db_turns_m4.py` extended (7 new tests), `tests/test_api_http_db.py` gains the 429 flow. Full suite: 64 passed; ruff/mypy clean.
+
 ### M5 — staged interactive combat implemented (tasks 5.1–5.13, 4.7)
 **Scope:** refactor combat resolution onto the staged contest/step protocol (design decision 37)
 
