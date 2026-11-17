@@ -137,3 +137,96 @@ def test_http_create_join_start_state_and_actions(monkeypatch) -> None:
             if match_id is not None:
                 _cleanup_match(conn, match_id)
             get_settings.cache_clear()
+
+
+@pytest.mark.db
+def test_http_attack_dice_and_assignment_endpoints(monkeypatch) -> None:
+    test_url = os.environ.get("MOUNTAIN_WARS_TEST_DATABASE_URL") or os.environ.get(
+        "TEST_DATABASE_URL"
+    )
+    if not test_url:
+        pytest.skip("MOUNTAIN_WARS_TEST_DATABASE_URL not set")
+    monkeypatch.setenv("MOUNTAIN_WARS_DATABASE_URL", test_url)
+    get_settings.cache_clear()
+
+    with psycopg.connect(test_url, autocommit=True) as conn:
+        apply_migrations(conn)
+        client = TestClient(app)
+        match_id: UUID | None = None
+        try:
+            b1 = client.post("/bots/register", json={"name": "b1"}).json()
+            b2 = client.post("/bots/register", json={"name": "b2"}).json()
+            req = {
+                "bot_id": b1["bot_id"],
+                "secret": b1["secret"],
+                "world": {"seed": 321, "generator": {"size": 6, "water_ratio": 0.1}},
+                "player_count": 2,
+                "mode": "domination",
+                "turn_length_seconds": 30,
+                "starting_troops_per_player": 3,
+            }
+            m = client.post("/matches", json=req).json()
+            match_id = UUID(m["match_id"])
+            j2 = client.post(
+                f"/matches/{match_id}/join",
+                json={"bot_id": b2["bot_id"], "secret": b2["secret"]},
+            ).json()
+            client.post(
+                f"/matches/{match_id}/start",
+                headers={"Authorization": f"Bearer {m['credentials']['match_token']}"},
+            )
+
+            # inject a pending attack for slot 1 (creator) to exercise endpoints
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO attacks (
+                        match_id, turn_number, attack_id, attacker_slot, defender_slot,
+                        target_q, target_r, kind, status
+                    ) VALUES (%s,1,'atk_http',1,2,0,0,'occupied','awaiting_assignment')
+                    """,
+                    (match_id,),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO attack_dice (match_id, attack_id, side, die_index, value)
+                    VALUES (%s,'atk_http','attacker',0,6), (%s,'atk_http','defender',0,4)
+                    """,
+                    (match_id, match_id),
+                )
+
+            r = client.get(
+                f"/matches/{match_id}/attacks",
+                headers={"Authorization": f"Bearer {m['credentials']['match_token']}"},
+            )
+            assert r.status_code == 200, r.text
+            attacks = r.json().get("attacks", [])
+            assert any(a["attack_id"] == "atk_http" for a in attacks)
+
+            r = client.get(
+                f"/matches/{match_id}/attacks/atk_http/dice",
+                headers={"Authorization": f"Bearer {m['credentials']['match_token']}"},
+            )
+            assert r.status_code == 200, r.text
+            dice = r.json()
+            assert dice["attacker_dice"][0]["index"] == 0
+            assert dice["defender_dice"][0]["index"] == 0
+
+            r = client.put(
+                f"/matches/{match_id}/attacks/atk_http/assignment",
+                json={"pairs": [{"attacker_index": 0, "defender_index": 0}]},
+                headers={"Authorization": f"Bearer {m['credentials']['match_token']}"},
+            )
+            assert r.status_code == 200, r.text
+            assert r.json()["status"] == "assigned"
+
+            # other player's credential cannot view dice for this attack
+            r = client.get(
+                f"/matches/{match_id}/attacks/atk_http/dice",
+                headers={"Authorization": f"Bearer {j2['credentials']['match_token']}"},
+            )
+            assert r.status_code == 403
+        finally:
+            if match_id is not None:
+                _cleanup_match(conn, match_id)
+            get_settings.cache_clear()
