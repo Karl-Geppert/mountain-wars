@@ -4,6 +4,13 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 
 ## [Unreleased]
 
+### M4↔M5 review — staged interactive combat (accepted defaults, spec/plan draft)
+**Scope:** `core-game-loop` design/spec/contract/task alignment for 5.7/5.8 and interactive combat timing
+
+- **Review finding:** current end-of-turn batch attack formation/resolution (with pre-rolled, context-fixed attack records) cannot satisfy spec-required **5.7** per-pair contested assignments/dice with cumulative losses or **5.8** per-sub-resolution defender state/dice against evolving occupants within the turn window.
+- **Accepted decisions (defaults):** (1) staged/stepwise interactive combat within the turn window (form addressable contests; per pending step/pair expose dice for troops/state at that step, accept index-only assignments, apply outcomes/losses immediately, advance; deadline/timeouts per step); (2) explicit contest + step/pair data model and step-aware combat API/OpenAPI (breaking pre-playable changes acceptable); (3) timeout/forfeit at step granularity — 5.8 unassigned attacker sub-resolution repelled, 5.7 unassigned pairing side forfeits that pairing per documented deterministic rule; (4) contested-entry pair ties produce no troop loss to either side (symmetric), distinct from occupied-defense defender-wins-ties; (5) window remains open while required combat steps are pending (explicit all-pass ends early and times out pending steps; submitting all troop actions alone does not bypass pending combat); (6) prioritize M4↔M5 lifecycle/model refactor before completing 5.7/5.8 to spec; orthogonal M4/M6/M3 hardening may proceed in parallel.
+- **Amendments applied:** amended `design.md` (decisions 1–5, 24, 25, 29 amended; new decision 37 "Staged interactive combat protocol (contests and steps)"; new refactor risk), `specs/game-loop|combat|actions|api/spec.md` (staged combat steps, per-step dice/assignments, per-step timeout/forfeit, contested tie = no loss, window retention semantics), `openapi.yaml` (step-aware `AttackUnit`/`DiceState`/assignment schemas + endpoint descriptions), `tasks.md` (new 4.7, 5.11–5.13; 5.7/5.8 restated to staged semantics), and `BUILD_PLAN.md` (M5 scope now 5.1–5.13 + 4.7). Implementation refactor pending (tasks 5.11–5.13).
+
 ### M8 / War-room (in progress)
 **Scope:** spectator access (Policy A, creator-minted per-match token)
 

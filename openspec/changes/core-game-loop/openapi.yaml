@@ -491,10 +491,14 @@ paths:
       - $ref: '#/components/parameters/MatchId'
     get:
       tags: [attacks]
-      summary: List my attack units for the current turn
+      summary: List my attack/contest units for the current turn
+      description: >
+        Returns the caller's addressable attack and contest units for the current turn,
+        including their pending staged combat step (contested pairing or occupied-hex
+        sub-resolution) where applicable.
       responses:
         '200':
-          description: Attack units
+          description: Attack/contest units
           content:
             application/json:
               schema:
@@ -505,10 +509,20 @@ paths:
                     turn: 2
                     attacks:
                       - attack_id: atk_501
+                        kind: occupied
                         attacker_player_id: p_1
                         target_hex: { q: 2, r: 1 }
                         attacking_troop_ids: [t_p1_2, t_p1_3]
                         status: awaiting_assignment
+                      - attack_id: cst_502
+                        kind: contested_entry
+                        attacker_player_id: p_1
+                        target_hex: { q: 0, r: 3 }
+                        attacking_troop_ids: [t_p1_7]
+                        status: awaiting_assignment
+                        contest_id: cst_502
+                        step_index: 1
+                        step_status: awaiting_assignment
         '401':
           description: Missing or invalid credentials
           content:
@@ -534,8 +548,11 @@ paths:
       - $ref: '#/components/parameters/AttackId'
     get:
       tags: [attacks]
-      summary: Fetch dice-state for an attack
-      description: Returns attacker and opposing dice keyed by index (values server-rolled).
+      summary: Fetch dice-state for an attack (pending step)
+      description: >
+        Returns attacker and opposing dice keyed by index (values server-rolled) for the
+        unit's currently pending staged combat step. Dice counts reflect the troops
+        committed/present at that step (cumulative losses / evolved occupants).
       responses:
         '200':
           description: Dice state
@@ -588,8 +605,12 @@ paths:
       - $ref: '#/components/parameters/AttackId'
     put:
       tags: [attacks]
-      summary: Submit index-based dice assignment
-      description: Injective index-to-index pairing; MUST NOT contain die values. Unpaired dice unused.
+      summary: Submit index-based dice assignment (pending step)
+      description: >
+        Injective index-to-index pairing; MUST NOT contain die values. Unpaired dice unused.
+        Targets the unit's currently pending staged combat step. Occupied-hex sub-resolutions
+        accept the attacker's assignment; contested pairings accept assignments from both
+        participating sides.
       requestBody:
         required: true
         content:
@@ -1469,9 +1490,13 @@ components:
     # --- Attacks / Dice ---
     AttackUnit:
       type: object
-      required: [attack_id, attacker_player_id, target_hex, status]
+      required: [attack_id, kind, attacker_player_id, target_hex, status]
       properties:
         attack_id: { type: string }
+        kind:
+          type: string
+          enum: [occupied, contested_entry]
+          description: Occupied-hex attack unit or contested-entry contest participant view.
         attacker_player_id: { type: string }
         target_hex: { $ref: '#/components/schemas/Coord' }
         attacking_troop_ids:
@@ -1480,6 +1505,17 @@ components:
         status:
           type: string
           enum: [awaiting_assignment, assigned, resolved, repelled]
+        contest_id:
+          type: string
+          description: Present for contested-entry units — the shared contest identifier.
+        step_index:
+          type: integer
+          minimum: 0
+          description: Pending staged combat step index (contested pairing or occupied sub-resolution), when applicable.
+        step_status:
+          type: string
+          enum: [awaiting_assignment, assigned, resolved, repelled, forfeited]
+          description: Status of the pending step, when applicable.
       additionalProperties: false
 
     AttackListResponse:
@@ -1509,6 +1545,13 @@ components:
       required: [attack_id, attacker_dice, defender_dice]
       properties:
         attack_id: { type: string }
+        contest_id:
+          type: string
+          description: Present for contested-entry steps — the shared contest identifier.
+        step_index:
+          type: integer
+          minimum: 0
+          description: Pending staged combat step the dice belong to, when applicable.
         attacker_dice:
           type: array
           items: { $ref: '#/components/schemas/IndexedDie' }
@@ -1533,7 +1576,10 @@ components:
           type: array
           items: { $ref: '#/components/schemas/IndexPair' }
       additionalProperties: false
-      description: Indices only; injective mapping. Submissions containing die values are invalid.
+      description: >
+        Indices only; injective mapping. Submissions containing die values are invalid.
+        Applies to the unit's currently pending staged combat step; contested pairings
+        accept one submission per participating side.
 
     AssignmentResponse:
       type: object

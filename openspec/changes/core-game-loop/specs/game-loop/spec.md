@@ -20,14 +20,18 @@ When a match enters ACTIVE, each joined player (bound to a slot/capital in deter
 - **THEN** the server rejects the creation with a `bad_request` error
 
 ### Requirement: Timed single-window turns
-Each turn SHALL run within a single configurable time window (default 30 seconds) during which a player may declare actions, fetch dice-state, and submit dice assignments.
+Each turn SHALL run within a single configurable time window (default 30 seconds) during which a player may declare actions, fetch dice-state, and submit dice assignments — including dice-state fetches and assignments for staged combat steps (pending contested pairings and occupied-hex sub-resolutions). While any required combat step awaits a needed assignment, the window remains open until the deadline; submitting all troop actions alone does not end the window or bypass pending combat steps.
 
 #### Scenario: Turn deadline
 - **WHEN** the turn window expires
 - **THEN** the server stops accepting actions for that turn and begins resolution for the turn
 
+#### Scenario: Pending combat step keeps window open
+- **WHEN** all players have submitted their troop actions but a declared attack still awaits its dice assignment
+- **THEN** the turn window remains open (until the deadline) so the attacker can fetch dice-state and submit the assignment
+
 ### Requirement: Turn resolution pipeline
-Each turn SHALL follow this pipeline: (1) **Window** — the action window is open for declarations, state fetches, dice-state fetches, and assignments against the turn's start-of-turn state. (2) **Resolve intents** — after the window closes (deadline or early resolution), the server resolves all declared intents simultaneously from start-of-turn positions: validate move/retreat intents against start-of-turn state, form attack units, resolve combat and assignments (including deterministic sequencing where required), apply resulting movement, occupancy, and ownership changes, and apply any 2-player mutual capital swap at end of resolution. (3) **Income** — award territory income and spawn new troops at current designated capitals per economy rules (evaluated against post-resolution/post-swap state); troops spawned by this step SHALL NOT act until the next turn. (4) **Win check & advance** — evaluate elimination (0 troops after income) and win/draw conditions, persist the turn outcome, and advance to the next turn or end the match. Defenders SHALL NOT be required to submit any input for combat resolution.
+Each turn SHALL follow this pipeline: (1) **Window** — the action window is open for declarations, state fetches, dice-state fetches, and assignments against the turn's start-of-turn state; attack/contest declarations materialize as server-tracked combat steps addressable in-window, and staged combat steps (contested pairings, occupied-hex sub-resolutions) expose per-step dice for the troops committed/present at that step and accept per-step index assignments. (2) **Resolve intents** — after the window closes (deadline or early resolution), the server resolves all declared intents simultaneously from start-of-turn positions: validate move/retreat intents against start-of-turn state, form/advance attack units, resolve combat and any remaining pending steps deterministically (applying timeout/forfeit rules per step), apply resulting movement, occupancy, and ownership changes, and apply any 2-player mutual capital swap at end of resolution. (3) **Income** — award territory income and spawn new troops at current designated capitals per economy rules (evaluated against post-resolution/post-swap state); troops spawned by this step SHALL NOT act until the next turn. (4) **Win check & advance** — evaluate elimination (0 troops after income) and win/draw conditions, persist the turn outcome, and advance to the next turn or end the match. Defenders SHALL NOT be required to submit any input for occupied-hex combat resolution beyond the attacker's assignment (defenders roll no assignment of their own); contested-entry pairings require assignments from both participating sides.
 
 #### Scenario: Defender needs no input
 - **WHEN** a player's troops are attacked during a turn
@@ -45,11 +49,15 @@ Each troop SHALL be eligible to perform at most one action per turn.
 - **THEN** the server rejects the second action with an invalid-action error
 
 ### Requirement: Early resolution when all players pass
-The server may end a turn early when every player has declared they have no further actions, and SHALL resolve the turn immediately when it does so.
+The server may end a turn early when every player has declared they have no further actions, and SHALL resolve the turn immediately when it does so. Early resolution closes the window and resolves any pending staged combat steps with the timeout/forfeit rules (unassigned occupied sub-resolutions are repelled; unassigned contested pairing sides forfeit that pairing).
 
 #### Scenario: All players done
 - **WHEN** every player in a match has either submitted all actions or passed
 - **THEN** the server resolves the turn immediately without waiting for the window to expire
+
+#### Scenario: All players pass with pending combat steps
+- **WHEN** every player has explicitly passed while an attack still awaits its dice assignment
+- **THEN** the turn resolves immediately and the unassigned attack is repelled (or the unassigned contested pairing side forfeits that pairing) per the timeout rules
 
 ### Requirement: Post-turn seed disclosure
 After resolution, the server SHALL disclose the RNG seed used for that turn so clients can independently reproduce and verify all dice rolls.
@@ -106,7 +114,7 @@ A LOBBY match SHALL expire after a configurable timeout (default 24 hours) and S
 - **THEN** the match is cancelled and excluded from joinable listings
 
 ### Requirement: Inactive player defaults
-A player who submits no actions for a turn SHALL have all of their troops hold position (equivalent to defend), and their unassigned attacks SHALL be repelled at the deadline.
+A player who submits no actions for a turn SHALL have all of their troops hold position (equivalent to defend), and their unassigned attacks SHALL be repelled at the deadline. A player who fails to submit a required staged combat step assignment by the window close is treated per the combat timeout/forfeit rules (occupied sub-resolution repelled; contested pairing forfeited).
 
 #### Scenario: AFK bot holds
 - **WHEN** a bot submits nothing during a turn window

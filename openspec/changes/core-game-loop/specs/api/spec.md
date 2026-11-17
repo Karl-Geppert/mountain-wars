@@ -37,11 +37,15 @@ Bots SHALL submit per-troop actions via POST /matches/{match_id}/turn/actions wi
 - **THEN** the server validates and records the action for turn resolution
 
 ### Requirement: Attack endpoints
-Moving a troop into an enemy-occupied hex SHALL declare an attack and form a server-assigned attack unit. Bots SHALL list their attack units via GET /matches/{match_id}/attacks, fetch dice-state via GET /matches/{match_id}/attacks/{attack_id}/dice, and submit pairings via PUT /matches/{match_id}/attacks/{attack_id}/assignment using die indices only.
+Moving a troop into an enemy-occupied hex SHALL declare an attack and form a server-assigned attack unit; contested entries SHALL form a server-tracked contest with ordered steps. Bots SHALL list their addressable attack/contest units via GET /matches/{match_id}/attacks, fetch dice-state for a pending unit/step via GET /matches/{match_id}/attacks/{attack_id}/dice, and submit pairings via PUT /matches/{match_id}/attacks/{attack_id}/assignment using die indices only. For staged combat steps, dice and assignment endpoints SHALL address the unit's currently pending step (contested pairing or occupied-hex sub-resolution); a contested pairing SHALL accept assignments from both participating sides, and an occupied-hex sub-resolution from its attacker.
 
 #### Scenario: Move, inspect, assign
 - **WHEN** a bot moves troops into an enemy hex, fetches the attack unit's dice-state, and submits an index-based assignment before the deadline
 - **THEN** the server records all three steps and resolves the attack at turn end
+
+#### Scenario: Contested pairing assignment from both sides
+- **WHEN** a contested-entry pairing is pending and each participating side submits its index-based assignment for that pairing
+- **THEN** the server records both assignments and resolves the pairing with losses applied before exposing the next pairing
 
 ### Requirement: War-room map window endpoint
 The war-room SHALL fetch map slices via GET /matches/{match_id}/map/window with bounding-box parameters, returning terrain and occupancy for the requested window only. A requested window MAY extend beyond map bounds; the response SHALL include only in-bounds hexes. The server SHALL enforce a configurable maximum number of in-bounds hexes per request (v1 default **25,000**, tunable); requests exceeding the limit SHALL be rejected with a `400 bad_request` error. Clients SHOULD poll no faster than once per 30s (aligned to turn length). The endpoint SHALL be rate-limited per **(spectator token, client IP)** (v1 default **1 request/30s sustained, burst 2**, tunable), returning `429 rate_limit` when exceeded. Access SHALL require a **privileged spectator credential** (separate from per-match bot credentials). Hex data MAY include entrenchment status and `capital_player_id` for the controlling player where applicable.
