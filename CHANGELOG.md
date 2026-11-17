@@ -4,6 +4,14 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 
 ## [Unreleased]
 
+### M7 — fog of war completed (tasks 7.1–7.3)
+**Scope:** adjacency visibility with forget-on-loss, sliced state, look-based scouting
+
+- **Adjacency visibility with forget-on-loss (7.1):** player state computes visibility fresh each call — own troop hexes plus in-bounds neighbors. New test walks a troop out one hex and back: the hex one step beyond becomes visible while occupied and disappears from state once no friendly troop is adjacent (no stale-hex memory).
+- **Sliced state responses (7.2):** state carries only the caller's own troops (with `troop_ids`) and visible hexes; unseen hexes are absent entirely, and enemy occupants of visible hexes report `player_id` + `count` without troop ids. New API test stages one enemy troop far outside visibility (absent) and two adjacent (visible as a bare count), and asserts no visible hex ever discloses enemy `troop_ids`.
+- **Look-based scouting (7.3):** a `look` action this turn extends visibility to distance 2 from the scouting troop for the remainder of the turn; new test shows a distance-2 hex appear during the look turn, a distance-3 hex stay hidden, and vision reverting to the adjacency rule once the turn advances.
+- **Tests:** new `tests/test_db_fog_m7.py` (7.1, 7.3), `tests/test_api_http_db.py` gains the 7.2 sliced-state test. Full suite: 71 passed; ruff/mypy clean.
+
 ### M6 — economy and victory completed (tasks 6.1–6.3, 8.5)
 **Scope:** income, capital suspension/swap, domination victory/draw; combat reconcile fix
 

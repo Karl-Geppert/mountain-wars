@@ -54,9 +54,9 @@
 
 ## 7. Fog of war
 
-- [ ] 7.1 Implement adjacency visibility with forget-on-loss; verify a test shows a hex disappearing from state once no friendly troop is adjacent
-- [ ] 7.2 Implement sliced state responses (own troops + visible hexes only, unseen hexes reported unknown); verify an API test shows enemy positions outside visibility are absent
-- [ ] 7.3 Implement look-based scouting (distance-2 visibility for the remainder of the turn); verify scout vision reverts to the adjacency rule at turn end
+- [x] 7.1 Implement adjacency visibility with forget-on-loss; verify a test shows a hex disappearing from state once no friendly troop is adjacent
+- [x] 7.2 Implement sliced state responses (own troops + visible hexes only, unseen hexes reported unknown); verify an API test shows enemy positions outside visibility are absent
+- [x] 7.3 Implement look-based scouting (distance-2 visibility for the remainder of the turn); verify scout vision reverts to the adjacency rule at turn end
 
 ## 8. API
 

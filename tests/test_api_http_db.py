@@ -249,6 +249,121 @@ def test_http_attack_dice_and_assignment_endpoints(monkeypatch) -> None:
 
 
 @pytest.mark.db
+def test_http_state_slices_enemy_positions_outside_visibility(monkeypatch) -> None:
+    """7.2: state carries own troops + visible hexes only; enemies outside
+    visibility are absent, and visible enemies report a count without ids."""
+    test_url = os.environ.get("MOUNTAIN_WARS_TEST_DATABASE_URL") or os.environ.get(
+        "TEST_DATABASE_URL"
+    )
+    if not test_url:
+        pytest.skip("MOUNTAIN_WARS_TEST_DATABASE_URL not set")
+    monkeypatch.setenv("MOUNTAIN_WARS_DATABASE_URL", test_url)
+    get_settings.cache_clear()
+
+    with psycopg.connect(test_url, autocommit=True) as conn:
+        apply_migrations(conn)
+        client = TestClient(app)
+        match_id: UUID | None = None
+        try:
+            b1 = client.post("/bots/register", json={"name": "fog1"}).json()
+            b2 = client.post("/bots/register", json={"name": "fog2"}).json()
+            m = client.post(
+                "/matches",
+                json={
+                    "bot_id": b1["bot_id"],
+                    "secret": b1["secret"],
+                    "world": {"seed": 333, "generator": {"size": 6, "water_ratio": 0.1}},
+                    "player_count": 2,
+                    "mode": "domination",
+                    "turn_length_seconds": 30,
+                    "starting_troops_per_player": 3,
+                },
+            ).json()
+            match_id = UUID(m["match_id"])
+            client.post(
+                f"/matches/{match_id}/join",
+                json={"bot_id": b2["bot_id"], "secret": b2["secret"]},
+            )
+            client.post(
+                f"/matches/{match_id}/start",
+                headers={"Authorization": f"Bearer {m['credentials']['match_token']}"},
+            )
+            h1 = {"Authorization": f"Bearer {m['credentials']['match_token']}"}
+
+            # stage: p2 t1 far away (invisible), t2/t3 adjacent to p1's capital
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT q, r FROM designated_capitals WHERE match_id=%s AND slot=1",
+                    (match_id,),
+                )
+                cap_row = cur.fetchone()
+                assert cap_row is not None
+                cq, cr = int(cap_row[0]), int(cap_row[1])
+                cur.execute(
+                    """
+                    SELECT q, r FROM match_hex_terrain
+                    WHERE match_id=%s
+                      AND (abs(q-%s)+abs(r-%s)+abs((q+r)-(%s+%s)))/2 >= 3
+                    LIMIT 1
+                    """,
+                    (match_id, cq, cr, cq, cr),
+                )
+                far_row = cur.fetchone()
+                assert far_row is not None
+                fq, fr = int(far_row[0]), int(far_row[1])
+                cur.execute(
+                    """
+                    SELECT q, r FROM match_hex_terrain
+                    WHERE match_id=%s
+                      AND (abs(q-%s)+abs(r-%s)+abs((q+r)-(%s+%s)))/2 = 1
+                      AND (terrain IN ('land','city') OR (terrain='water' AND is_ford))
+                    LIMIT 1
+                    """,
+                    (match_id, cq, cr, cq, cr),
+                )
+                adj_row = cur.fetchone()
+                assert adj_row is not None
+                aq, ar = int(adj_row[0]), int(adj_row[1])
+                for tid in ("t_s2_1", "t_s2_2", "t_s2_3"):
+                    dest = (fq, fr) if tid == "t_s2_1" else (aq, ar)
+                    cur.execute(
+                        "UPDATE troops SET q=%s, r=%s WHERE match_id=%s AND troop_id=%s",
+                        (dest[0], dest[1], match_id, tid),
+                    )
+
+            st = client.get(f"/matches/{match_id}/state", headers=h1).json()
+            vis = {(h["hex"]["q"], h["hex"]["r"]) for h in st["visible_hexes"]}
+
+            # own troops sliced by slot, with troop_ids
+            assert {t["troop_id"] for t in st["troops"]} == {
+                "t_s1_1",
+                "t_s1_2",
+                "t_s1_3",
+            }
+            # far enemy position absent entirely
+            assert (fq, fr) not in vis
+            # adjacent enemy present as a count, without troop_ids
+            assert (aq, ar) in vis
+            occ = next(
+                h
+                for h in st["visible_hexes"]
+                if (h["hex"]["q"], h["hex"]["r"]) == (aq, ar)
+            )
+            p2_occ = [o for o in occ["occupants"] if o["player_id"] == "p_2"]
+            assert p2_occ and p2_occ[0]["count"] == 2
+            assert "troop_ids" not in p2_occ[0]
+            # no visible hex discloses enemy troop_ids anywhere
+            for h in st["visible_hexes"]:
+                for o in h["occupants"]:
+                    if o["player_id"] != "p_1":
+                        assert "troop_ids" not in o
+        finally:
+            if match_id is not None:
+                _cleanup_match(conn, match_id)
+            get_settings.cache_clear()
+
+
+@pytest.mark.db
 def test_http_rate_limit_429_on_burst_exceeded(monkeypatch) -> None:
     """4.2: bot turn-interaction endpoints enforce 10 req/s sustained, burst 20."""
     test_url = os.environ.get("MOUNTAIN_WARS_TEST_DATABASE_URL") or os.environ.get(
