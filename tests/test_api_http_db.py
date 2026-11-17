@@ -16,8 +16,8 @@ from mountain_wars.main import app
 
 def _cleanup_match(conn: psycopg.Connection, match_id: UUID) -> None:
     for table in [
-        "attack_pairs",
-        "attack_dice",
+        "combat_steps",
+        "combat_contests",
         "attack_troops",
         "attacks",
         "turn_actions",
@@ -176,23 +176,33 @@ def test_http_attack_dice_and_assignment_endpoints(monkeypatch) -> None:
                 headers={"Authorization": f"Bearer {m['credentials']['match_token']}"},
             )
 
-            # inject a pending attack for slot 1 (creator) to exercise endpoints
+            # inject a pending occupied contest+step for slot 1 (creator) to exercise endpoints
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    INSERT INTO attacks (
-                        match_id, turn_number, attack_id, attacker_slot, defender_slot,
-                        target_q, target_r, kind, status
-                    ) VALUES (%s,1,'atk_http',1,2,0,0,'occupied','awaiting_assignment')
+                    INSERT INTO combat_contests (
+                        match_id, turn_number, contest_id, kind, target_q, target_r
+                    ) VALUES (%s,1,'cst_http','occupied',0,0)
                     """,
                     (match_id,),
                 )
                 cur.execute(
                     """
-                    INSERT INTO attack_dice (match_id, attack_id, side, die_index, value)
-                    VALUES (%s,'atk_http','attacker',0,6), (%s,'atk_http','defender',0,4)
+                    INSERT INTO attacks (
+                        match_id, turn_number, attack_id, attacker_slot, defender_slot,
+                        target_q, target_r, kind, status, contest_id
+                    ) VALUES (%s,1,'atk_http',1,2,0,0,'occupied','awaiting_assignment','cst_http')
                     """,
-                    (match_id, match_id),
+                    (match_id,),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO combat_steps (
+                        match_id, contest_id, step_index, kind, side_a_slot, side_b_slot,
+                        requires_b_assignment, dice_a, dice_b, committed_a, committed_b
+                    ) VALUES (%s,'cst_http',0,'occupied',1,2,FALSE,'[6]'::jsonb,'[4]'::jsonb,1,1)
+                    """,
+                    (match_id,),
                 )
 
             r = client.get(
@@ -201,7 +211,11 @@ def test_http_attack_dice_and_assignment_endpoints(monkeypatch) -> None:
             )
             assert r.status_code == 200, r.text
             attacks = r.json().get("attacks", [])
-            assert any(a["attack_id"] == "atk_http" for a in attacks)
+            listed = [a for a in attacks if a["attack_id"] == "atk_http"]
+            assert listed
+            assert listed[0]["contest_id"] == "cst_http"
+            assert listed[0]["step_index"] == 0
+            assert listed[0]["step_status"] == "awaiting_assignment"
 
             r = client.get(
                 f"/matches/{match_id}/attacks/atk_http/dice",
@@ -209,8 +223,17 @@ def test_http_attack_dice_and_assignment_endpoints(monkeypatch) -> None:
             )
             assert r.status_code == 200, r.text
             dice = r.json()
+            assert dice["contest_id"] == "cst_http"
+            assert dice["step_index"] == 0
             assert dice["attacker_dice"][0]["index"] == 0
             assert dice["defender_dice"][0]["index"] == 0
+
+            # occupied steps are attacker-side only: defender's credential gets 403
+            r = client.get(
+                f"/matches/{match_id}/attacks/atk_http/dice",
+                headers={"Authorization": f"Bearer {j2['credentials']['match_token']}"},
+            )
+            assert r.status_code == 403
 
             r = client.put(
                 f"/matches/{match_id}/attacks/atk_http/assignment",
@@ -219,13 +242,6 @@ def test_http_attack_dice_and_assignment_endpoints(monkeypatch) -> None:
             )
             assert r.status_code == 200, r.text
             assert r.json()["status"] == "assigned"
-
-            # other player's credential cannot view dice for this attack
-            r = client.get(
-                f"/matches/{match_id}/attacks/atk_http/dice",
-                headers={"Authorization": f"Bearer {j2['credentials']['match_token']}"},
-            )
-            assert r.status_code == 403
         finally:
             if match_id is not None:
                 _cleanup_match(conn, match_id)

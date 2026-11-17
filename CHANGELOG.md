@@ -4,6 +4,16 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 
 ## [Unreleased]
 
+### M5 — staged interactive combat implemented (tasks 5.1–5.13, 4.7)
+**Scope:** refactor combat resolution onto the staged contest/step protocol (design decision 37)
+
+- **Schema:** new migration `007_combat_steps.sql` — `combat_contests` (per-target attack contests, kind `occupied`/`contested_entry`, winner tracking) and `combat_steps` (ordered per-step dice `dice_a`/`dice_b`, committed counts, submitted index `pairs_a`/`pairs_b`, per-step status `awaiting_assignment`/`resolved`/`repelled`/`forfeited`); `attacks.contest_id` links units to contests; legacy `attack_pairs`/`attack_dice` dropped.
+- **Formation at intake:** accepted move intents now materialize/extend attack units and contests in `submit_actions` (`combat.form_attack_for_move`), so combat steps are addressable by the dice/assignment endpoints during the window. Steps always materialize for the lowest attacker slot/pair without one, keeping resolution order deterministic (5.8) regardless of declaration order; pending steps re-derive when the participant set changes.
+- **Step resolution:** each step rolls one die per troop committed/present at that step (`roll_dice` derives deterministically from turn seed + match/turn/contest/step/side/count); index-only injective assignments resolve the step immediately (occupied: attacker-only submission; contested pair: both sides submit, each side's assignment picks the opposing dice its dice attack, ties produce no loss); outcomes apply before the next step is exposed; sole survivors occupy; entrenchment +1 (capped 6) applies to defense comparisons; tenure resets on capture.
+- **Window semantics (4.7):** the turn window stays open while any step awaits a required assignment; explicit all-pass ends the window early; window close applies per-step timeout/forfeit — unassigned occupied sub-resolution repelled (troops return to origin), unassigned contested pairing side forfeits (loses `min(committed_self, committed_opponent)` troops).
+- **API/OpenAPI (5.12):** `AttackUnit` now carries `contest_id`/`step_index`/`step_status`; `DiceState` is step-scoped; `AssignmentResponse` gains `step_status`; occupied-step dice are attacker-fetch-only (defender credential → 403).
+- **Tests:** `tests/test_db_combat_m5.py` rewritten for the staged flow — 17 DB tests covering pooled dice counts, intake formation, slot-order steps, contested 2-way/3-way (mutual forfeit, sole survivor occupies), tie-no-loss, both-side submissions, all-pass early resolve with pending steps, window retention, repelled/eliminated mid-sequence, entrenchment and tenure reset, dice determinism; HTTP suite updated to contest/step injection. Full suite: 55 passed; ruff/mypy clean.
+
 ### M4↔M5 review — staged interactive combat (accepted defaults, spec/plan draft)
 **Scope:** `core-game-loop` design/spec/contract/task alignment for 5.7/5.8 and interactive combat timing
 

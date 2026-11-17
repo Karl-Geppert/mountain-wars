@@ -635,6 +635,13 @@ paths:
                   value:
                     attack_id: atk_501
                     status: assigned
+                    step_status: resolved
+                partial:
+                  summary: Contested pairing awaiting the other side
+                  value:
+                    attack_id: atk_501
+                    status: assigned
+                    step_status: awaiting_assignment
         '400':
           description: Invalid assignment (non-injective, unknown index, or contains values)
           content:
@@ -1504,17 +1511,18 @@ components:
           items: { type: string }
         status:
           type: string
-          enum: [awaiting_assignment, assigned, resolved, repelled]
+          enum: [awaiting_assignment, resolved, repelled]
+          description: Unit lifecycle — awaiting its pending step's assignment, resolved, or repelled.
         contest_id:
           type: string
-          description: Present for contested-entry units — the shared contest identifier.
+          description: Staged contest the unit participates in (occupied or contested entry).
         step_index:
           type: integer
           minimum: 0
           description: Pending staged combat step index (contested pairing or occupied sub-resolution), when applicable.
         step_status:
           type: string
-          enum: [awaiting_assignment, assigned, resolved, repelled, forfeited]
+          enum: [awaiting_assignment, resolved, repelled, forfeited]
           description: Status of the pending step, when applicable.
       additionalProperties: false
 
@@ -1583,12 +1591,18 @@ components:
 
     AssignmentResponse:
       type: object
-      required: [attack_id, status]
+      required: [attack_id, status, step_status]
       properties:
         attack_id: { type: string }
         status:
           type: string
           enum: [assigned]
+        step_status:
+          type: string
+          enum: [awaiting_assignment, resolved, repelled, forfeited]
+          description: >
+            State of the step after the submission: still awaiting other sides'
+            assignments, or the applied outcome of the now-resolved step.
       additionalProperties: false
 
     # --- Replay & Stats (public) ---

@@ -13,8 +13,8 @@ from mountain_wars.services import turns as turn_svc
 
 def _cleanup_match(conn, match_id: UUID) -> None:
     for table in [
-        "attack_pairs",
-        "attack_dice",
+        "combat_steps",
+        "combat_contests",
         "attack_troops",
         "attacks",
         "turn_actions",

@@ -12,7 +12,6 @@ import psycopg
 from psycopg.rows import dict_row
 
 from mountain_wars.services import combat as combat_svc
-from mountain_wars.services.ids import new_attack_id
 from mountain_wars.services.matches import ServiceError
 from mountain_wars.world.coords import AxialCoord, hex_distance, in_bounds
 
@@ -255,6 +254,23 @@ def submit_actions(
             acted.add(troop_id)
             accepted.append({"troop_id": troop_id, "type": action_type})
 
+            # staged combat formation (decision 37): an accepted move into an
+            # enemy-occupied hex forms/extends the attack unit; moves into an empty
+            # hex register an entrant (contest forms at the second slot) so the
+            # resulting combat steps are addressable in-window
+            if action_type == "move":
+                to = action.get("to") or {}
+                if isinstance(to, dict) and "q" in to and "r" in to:
+                    combat_svc.form_attack_for_move(
+                        conn,
+                        match_id=match_id,
+                        turn=turn,
+                        slot=slot,
+                        troop_ids=[troop_id],
+                        dest=(int(to["q"]), int(to["r"])),
+                        turn_seed=match.get("current_turn_seed"),
+                    )
+
         # pass flag recorded minimally in matches.actions_submitted JSON (non-authoritative)
         if declare_pass:
             with conn.cursor(row_factory=dict_row) as cur:
@@ -425,6 +441,9 @@ def _all_players_done(conn: psycopg.Connection, match_id: UUID, turn: int) -> bo
         )
         if cur.fetchone() is not None:
             return False
+    # keep assignment window open when staged combat steps await required assignments
+    if combat_svc.pending_steps_for_turn(conn, match_id, turn):
+        return False
     return True
 
 
@@ -496,8 +515,23 @@ def _apply_noncombat_resolution(
     for it in intents:
         intent_by_troop[str(it["troop_id"])] = it
 
+    # troops committed to staged combat steps (formed at action intake) are resolved
+    # by the combat pass, not by the movement pass
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT at.troop_id FROM attack_troops at
+            JOIN attacks a ON a.match_id = at.match_id AND a.attack_id = at.attack_id
+            WHERE a.match_id = %s AND a.turn_number = %s
+            """,
+            (match_id, turn),
+        )
+        committed_ids = {str(r[0]) for r in cur.fetchall()}
+
     move_intents: dict[str, dict[str, Any]] = {}
     for troop_id, it in intent_by_troop.items():
+        if troop_id in committed_ids:
+            continue
         t: TroopInfo | None = troops.get(troop_id)
         if t is None or not t.alive:
             continue
@@ -550,7 +584,6 @@ def _apply_noncombat_resolution(
         else:
             held.update(pair)
 
-    attack_created: set[str] = set()
     processed: set[str] = set()
     # process move intents grouped by destination for conflict/attack handling
     for dest in sorted(dest_to_troops.keys()):
@@ -600,70 +633,23 @@ def _apply_noncombat_resolution(
         if has_defenders and all(
             move_intents[m]["action_type"] == "move" for m in move_movers
         ):
-            # occupied hex: sequential attacks by attacker slot (one attack per slot).
-            # Dice/defender counts use start state; sequential outcomes simplified.
-            for slot in sorted(mover_slots):
-                pool = [m for m in move_movers if move_intents[m]["slot"] == slot]
-                if not pool or any(p in attack_created for p in pool):
-                    continue
-                defender_slot = (
-                    sorted(defender_slots_present)[0] if defender_slots_present else None
-                )
-                defender_count = sum(
-                    len(ids)
-                    for s, ids in occ_start.get(dest, {}).items()
-                    if s in defender_slots_present
-                )
-                origins = {p: move_intents[p]["origin"] for p in pool}
-                combat_svc.create_attack_with_dice(
-                    conn,
-                    match_id=match_id,
-                    turn=turn,
-                    attack_id=new_attack_id(),
-                    attacker_slot=slot,
-                    defender_slot=defender_slot,
-                    target=dest,
-                    kind="occupied",
-                    attacker_troop_ids=pool,
-                    attacker_origins=origins,
-                    defender_count=defender_count,
-                    turn_seed=turn_seed,
-                )
-                for p in pool:
-                    attack_created.add(p)
-                    held.add(p)
-                    processed.add(p)
-                    affected.add(move_intents[p]["origin"])
-                affected.add(dest)
+            # enemy-occupied dest: these movers must have formed attack units at
+            # intake (committed troops are excluded above). Defensive fallback:
+            # hold rather than create combat state at resolution.
+            for m in move_movers:
+                held.add(m)
+                processed.add(m)
+                affected.add(move_intents[m]["origin"])
+            affected.add(dest)
             continue
 
         if len(mover_slots) > 1 and not has_defenders:
-            # contested entry into unoccupied hex: create contested attack records per slot
-            # (pairwise sequential resolution pending; unassigned => repelled/return)
-            for slot in sorted(mover_slots):
-                pool = [m for m in move_movers if move_intents[m]["slot"] == slot]
-                if not pool or any(p in attack_created for p in pool):
-                    continue
-                origins = {p: move_intents[p]["origin"] for p in pool}
-                combat_svc.create_attack_with_dice(
-                    conn,
-                    match_id=match_id,
-                    turn=turn,
-                    attack_id=new_attack_id(),
-                    attacker_slot=slot,
-                    defender_slot=None,
-                    target=dest,
-                    kind="contested",
-                    attacker_troop_ids=pool,
-                    attacker_origins=origins,
-                    defender_count=0,
-                    turn_seed=turn_seed,
-                )
-                for p in pool:
-                    attack_created.add(p)
-                    held.add(p)
-                    processed.add(p)
-                    affected.add(move_intents[p]["origin"])
+            # multi-slot entry into an unoccupied hex: participants joined the
+            # contested-entry contest at intake. Defensive fallback: hold.
+            for m in move_movers:
+                held.add(m)
+                processed.add(m)
+                affected.add(move_intents[m]["origin"])
             affected.add(dest)
             continue
 
@@ -714,7 +700,7 @@ def _apply_noncombat_resolution(
     for tid in all_ids:
         if tid in applied:
             status = "applied"
-        elif tid in attack_created:
+        elif tid in committed_ids:
             status = "attack_declared"
         elif tid in held or tid in move_intents:
             status = "held"
@@ -726,12 +712,20 @@ def _apply_noncombat_resolution(
                 (status, match_id, turn, tid),
             )
 
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT COUNT(*) FROM attacks WHERE match_id=%s AND turn_number=%s",
+            (match_id, turn),
+        )
+        row = cur.fetchone()
+        attacks_created = int(row[0]) if row else 0
+
     return {
         "applied_moves": moved,
         "held": len(
             [t for t in all_ids if t in held or (t in move_intents and t not in applied)]
         ),
-        "attacks_created": len({p for p in attack_created}),
+        "attacks_created": attacks_created,
         "affected_hexes": [list(h) for h in sorted(affected)],
     }
 
@@ -905,13 +899,15 @@ def resolve_turn_if_ready(
         effects = _apply_noncombat_resolution(
             conn, match_id, turn, turn_seed=match.get("current_turn_seed")
         )
-        combat_results = combat_svc.resolve_pending_attacks_for_turn(
-            conn, match_id=match_id, turn=turn
+        combat = combat_svc.resolve_pending_contests_for_turn(
+            conn, match_id=match_id, turn=turn, turn_seed=match.get("current_turn_seed")
         )
+        combat_results = combat["results"]
         if isinstance(effects, dict):
             effects["combat"] = combat_results
         # reconcile ownership/tenure for hexes affected this turn (basic M5/M6 groundwork)
         affected = effects.get("affected_hexes", []) if isinstance(effects, dict) else []
+        affected = list(affected) + list(combat.get("affected_hexes", []))
         _reconcile_hex_control(conn, match_id, turn, affected)
         economy = _apply_economy_and_victory(conn, match_id, turn)
         if isinstance(effects, dict):
