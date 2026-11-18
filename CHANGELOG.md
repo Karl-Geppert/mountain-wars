@@ -4,6 +4,13 @@ Project progress is tracked incrementally by milestone (see `BUILD_PLAN.md`). Th
 
 ## [Unreleased]
 
+### M8 — per-bot authorization verified (task 8.2) and rate-limit test made deterministic
+**Scope:** cross-troop/cross-match authorization; deterministic token-bucket tests
+
+- **Authorization (8.2):** new HTTP test — player A's credential submitting an action on player B's troop is rejected (`invalid_action`, nothing persisted for the enemy troop), and match 1's token against match 2's endpoint is rejected with `403 cross_match_credential` while match 2's own token works (cross-match credential rejection was already covered at service level in the M3 suite).
+- **Deterministic rate-limit tests:** the previous burst loop could miss `429` when request latency exceeded the replenishment interval (bucket refills as fast as it drains). The token-bucket math is now unit-tested directly (defaults 10 req/s / burst 20, burst exhaustion, per-credential buckets, refill after sleep with margin), and the HTTP wiring test pins replenishment to zero via `monkeypatch` so exactly 20 requests pass and the 21st returns `429 rate_limit` deterministically.
+- **Tests:** full suite 73 passed; ruff/mypy clean.
+
 ### M7 — fog of war completed (tasks 7.1–7.3)
 **Scope:** adjacency visibility with forget-on-loss, sliced state, look-based scouting
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from uuid import UUID
 
 import psycopg
@@ -363,15 +364,152 @@ def test_http_state_slices_enemy_positions_outside_visibility(monkeypatch) -> No
             get_settings.cache_clear()
 
 
+def test_token_bucket_limiter_defaults_burst_and_refill() -> None:
+    """4.2 unit: 10 req/s sustained, burst 20 defaults; deterministic refill."""
+    from mountain_wars.api.rate_limit import TokenBucketLimiter
+    from mountain_wars.services.matches import ServiceError
+
+    limiter = TokenBucketLimiter()
+    assert limiter.rate == 10.0 and limiter.burst == 20.0
+
+    scoped = TokenBucketLimiter(rate_per_sec=10.0, burst=2)
+    scoped.check("k")
+    scoped.check("k")  # burst consumed
+    with pytest.raises(ServiceError) as exc:
+        scoped.check("k")
+    assert exc.value.code == "rate_limit"
+    # separate credential has its own bucket
+    scoped.check("other")
+    # replenishment: 0.25s at 10/s refills >= 2 tokens
+    time.sleep(0.25)
+    scoped.check("k")
+    scoped.check("k")
+
+
 @pytest.mark.db
-def test_http_rate_limit_429_on_burst_exceeded(monkeypatch) -> None:
-    """4.2: bot turn-interaction endpoints enforce 10 req/s sustained, burst 20."""
+def test_http_cross_player_and_cross_match_rejected(monkeypatch) -> None:
+    """8.2: player-A bots cannot act on player-B troops; cross-match tokens are rejected."""
     test_url = os.environ.get("MOUNTAIN_WARS_TEST_DATABASE_URL") or os.environ.get(
         "TEST_DATABASE_URL"
     )
     if not test_url:
         pytest.skip("MOUNTAIN_WARS_TEST_DATABASE_URL not set")
     monkeypatch.setenv("MOUNTAIN_WARS_DATABASE_URL", test_url)
+    get_settings.cache_clear()
+
+    with psycopg.connect(test_url, autocommit=True) as conn:
+        apply_migrations(conn)
+        client = TestClient(app)
+        ids: list[UUID] = []
+        try:
+            b1 = client.post("/bots/register", json={"name": "autha"}).json()
+            b2 = client.post("/bots/register", json={"name": "authb"}).json()
+            world = {"seed": 334, "generator": {"size": 6, "water_ratio": 0.1}}
+            m1 = client.post(
+                "/matches",
+                json={
+                    "bot_id": b1["bot_id"],
+                    "secret": b1["secret"],
+                    "world": world,
+                    "player_count": 2,
+                    "mode": "domination",
+                    "turn_length_seconds": 30,
+                    "starting_troops_per_player": 3,
+                },
+            ).json()
+            m2 = client.post(
+                "/matches",
+                json={
+                    "bot_id": b2["bot_id"],
+                    "secret": b2["secret"],
+                    "world": world,
+                    "player_count": 2,
+                    "mode": "domination",
+                    "turn_length_seconds": 30,
+                    "starting_troops_per_player": 3,
+                },
+            ).json()
+            ids = [UUID(m1["match_id"]), UUID(m2["match_id"])]
+            # m1: creator b1 + joiner b2; m2: creator b2 + joiner b1
+            client.post(
+                f"/matches/{ids[0]}/join",
+                json={"bot_id": b2["bot_id"], "secret": b2["secret"]},
+            )
+            client.post(
+                f"/matches/{ids[1]}/join",
+                json={"bot_id": b1["bot_id"], "secret": b1["secret"]},
+            )
+            client.post(
+                f"/matches/{ids[0]}/start",
+                headers={"Authorization": f"Bearer {m1['credentials']['match_token']}"},
+            )
+            client.post(
+                f"/matches/{ids[1]}/start",
+                headers={"Authorization": f"Bearer {m2['credentials']['match_token']}"},
+            )
+            h1_m1 = {"Authorization": f"Bearer {m1['credentials']['match_token']}"}
+            h1_m2 = {"Authorization": f"Bearer {m2['credentials']['match_token']}"}
+
+            # player A's credential cannot act on player B's troop
+            r = client.post(
+                f"/matches/{ids[0]}/turn/actions",
+                json={"actions": [{"type": "defend", "troop_id": "t_s2_1"}]},
+                headers=h1_m1,
+            )
+            assert r.status_code == 200, r.text
+            body = r.json()
+            assert body["accepted"] == []
+            assert body["rejected"] and body["rejected"][0]["code"] == "invalid_action"
+            # nothing was persisted for the enemy troop
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT COUNT(*) FROM turn_actions
+                    WHERE match_id=%s AND troop_id='t_s2_1' AND turn_number=1
+                    """,
+                    (ids[0],),
+                )
+                row = cur.fetchone()
+                assert row is not None
+                assert int(row[0]) == 0
+
+            # match 1's token is rejected on match 2 (per-match credentials)
+            r = client.post(
+                f"/matches/{ids[1]}/turn/actions",
+                json={"actions": []},
+                headers=h1_m1,
+            )
+            assert r.status_code == 403, r.text
+            assert r.json()["error"]["code"] == "cross_match_credential"
+            # sanity: match 2's own token works there
+            r = client.post(
+                f"/matches/{ids[1]}/turn/actions",
+                json={"actions": []},
+                headers=h1_m2,
+            )
+            assert r.status_code == 200, r.text
+        finally:
+            for mid in ids:
+                _cleanup_match(conn, mid)
+            get_settings.cache_clear()
+
+
+@pytest.mark.db
+def test_http_rate_limit_429_on_burst_exceeded(monkeypatch) -> None:
+    """4.2: bot turn-interaction endpoints enforce the per-credential token bucket.
+
+    Replenishment is pinned to zero so the burst boundary is deterministic
+    regardless of request latency (the 10 req/s default itself is covered by the
+    limiter unit test above)."""
+    test_url = os.environ.get("MOUNTAIN_WARS_TEST_DATABASE_URL") or os.environ.get(
+        "TEST_DATABASE_URL"
+    )
+    if not test_url:
+        pytest.skip("MOUNTAIN_WARS_TEST_DATABASE_URL not set")
+    monkeypatch.setenv("MOUNTAIN_WARS_DATABASE_URL", test_url)
+    from mountain_wars.api.rate_limit import action_limiter
+
+    monkeypatch.setattr(action_limiter, "rate", 0.0)
     get_settings.cache_clear()
 
     with psycopg.connect(test_url, autocommit=True) as conn:
@@ -405,20 +543,18 @@ def test_http_rate_limit_429_on_burst_exceeded(monkeypatch) -> None:
             )
             headers = {"Authorization": f"Bearer {m['credentials']['match_token']}"}
 
-            # sustained excess eventually exceeds the bucket: 429 within a bounded burst
+            # with replenishment pinned to zero: 20-request burst passes, 21st is limited
             statuses = []
-            for _ in range(60):
+            for _ in range(21):
                 r = client.post(
                     f"/matches/{match_id}/turn/actions",
                     json={"actions": []},
                     headers=headers,
                 )
                 statuses.append(r.status_code)
-                if r.status_code == 429:
-                    assert r.json()["error"]["code"] == "rate_limit"
-                    break
-            assert statuses[0] == 200
-            assert 429 in statuses, statuses
+            assert statuses[:20] == [200] * 20
+            assert statuses[20] == 429, statuses
+            assert r.json()["error"]["code"] == "rate_limit"
 
             # a different credential has its own bucket (per-credential limiting)
             r = client.post(
