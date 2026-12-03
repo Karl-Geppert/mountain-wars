@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 from typing import Any
-from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter, Depends, Header
 
-from mountain_wars.api.deps import db_conn
+from mountain_wars.api.deps import db_conn, parse_match_id
 from mountain_wars.api.rate_limit import action_limiter
 from mountain_wars.services import matches as match_svc
 from mountain_wars.services import turns as turn_svc
@@ -28,11 +27,12 @@ def _bearer_token(authorization: str | None) -> str:
 
 @router.post("/matches/{match_id}/turn/actions")
 def submit_actions(
-    match_id: UUID,
+    match_id: str,
     payload: dict[str, Any],
     authorization: str | None = Header(default=None),
     conn: psycopg.Connection = Depends(db_conn),
 ) -> dict:
+    match_id = parse_match_id(match_id)
     token = _bearer_token(authorization)
     action_limiter.check(f"{match_id}:{token}")
     auth = match_svc.authenticate_match_token(conn, match_id, token)

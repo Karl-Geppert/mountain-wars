@@ -64,7 +64,7 @@ def test_income_spawns_at_capital(db_conn) -> None:
         auth2 = svc.authenticate_match_token(db_conn, match_id, j2["credentials"]["match_token"])
         svc.start_match(db_conn, match_id, auth1)
 
-        # give player 1 ownership of 7 hexes total for income (7//3 == 2)
+        # give player 1 ownership of 7 hexes total for income (1 base + 7//3 == 3)
         with db_conn.cursor() as cur:
             cur.execute(
                 """
@@ -113,15 +113,15 @@ def test_income_spawns_at_capital(db_conn) -> None:
             declare_pass=True,
         )
 
-        # income spawned 2 troops at p1 capital (turn advanced)
+        # income spawned 3 troops at p1 capital (turn advanced)
         after = svc.get_state(db_conn, match_id, auth1)
         assert after["turn"] >= 2
         p1_at_cap = [
             t for t in after["troops"]
             if (t["hex"]["q"], t["hex"]["r"]) == cap_hex
         ]
-        # started with 3 at capital, plus 2 income spawned
-        assert len(p1_at_cap) >= 5
+        # started with 3 at capital, plus 3 income spawned
+        assert len(p1_at_cap) >= 6
     finally:
         _cleanup_match(db_conn, match_id)
 
@@ -146,7 +146,7 @@ def test_respawn_before_elimination(db_conn) -> None:
         auth2 = svc.authenticate_match_token(db_conn, match_id, j2["credentials"]["match_token"])
         svc.start_match(db_conn, match_id, auth1)
 
-        # p1 has 0 troops before income but owns 3 hexes -> should respawn 1 and not be eliminated
+        # p1 has 0 troops before income but owns 3 hexes -> should respawn 2 and not be eliminated
         with db_conn.cursor() as cur:
             cur.execute(
                 "UPDATE troops SET alive=FALSE WHERE match_id=%s AND slot=1",
@@ -226,12 +226,26 @@ def test_last_player_standing_wins(db_conn) -> None:
         )
         svc.start_match(db_conn, match_id, auth1)
 
-        # eliminate p2 by removing troops and giving no income
+        # eliminate p2 by removing troops and denying income (occupy p2 capital)
         with db_conn.cursor() as cur:
             cur.execute("UPDATE troops SET alive=FALSE WHERE match_id=%s AND slot=2", (match_id,))
             cur.execute(
                 "UPDATE owned_hex_counters SET owned_hexes=0 WHERE match_id=%s AND slot=2",
                 (match_id,),
+            )
+            cur.execute(
+                "SELECT q,r FROM designated_capitals WHERE match_id=%s AND slot=2",
+                (match_id,),
+            )
+            cap2 = cur.fetchone()
+            assert cap2 is not None
+            cur.execute(
+                """
+                INSERT INTO troops (match_id, troop_id, slot, q, r, alive, spawned_turn)
+                VALUES (%s,'t_s1_block',1,%s,%s,TRUE,1)
+                ON CONFLICT (match_id, troop_id) DO NOTHING
+                """,
+                (match_id, int(cap2[0]), int(cap2[1])),
             )
 
         s1 = svc.get_state(db_conn, match_id, auth1)
@@ -282,6 +296,20 @@ def test_simultaneous_elimination_draw(db_conn) -> None:
                 "UPDATE owned_hex_counters SET owned_hexes=0 WHERE match_id=%s AND slot IN (1,2)",
                 (match_id,),
             )
+            # block income without triggering 2p mutual swap
+            cur.execute(
+                "SELECT slot,q,r FROM designated_capitals WHERE match_id=%s ORDER BY slot",
+                (match_id,),
+            )
+            caps = cur.fetchall()
+            for i, (slot, q, r) in enumerate(caps):
+                cur.execute(
+                    """
+                    INSERT INTO troops (match_id, troop_id, slot, q, r, alive, spawned_turn)
+                    VALUES (%s,%s,%s,%s,%s,TRUE,1)
+                    """,
+                    (match_id, f"t_block_{i}", 99, int(q), int(r)),
+                )
 
         # both players are done (no alive troops); trigger resolution
         turn_svc.resolve_turn_if_ready(db_conn, match_id)
@@ -564,7 +592,7 @@ def test_capital_capture_denies_income_then_regain_resumes(db_conn) -> None:
         assert _hex_owner(db_conn, match_id, cap1) == auth2.slot
         # captured capital denies p1 income; p2 income normal at its own capital
         assert _income_count(db_conn, match_id, f"t_s{auth1.slot}_inc_t1_%") == 0
-        assert _income_count(db_conn, match_id, f"t_s{auth2.slot}_inc_t1_%") == 2
+        assert _income_count(db_conn, match_id, f"t_s{auth2.slot}_inc_t1_%") == 3
 
         # turn 2: capital held -> p1 income stays denied
         turn_svc.submit_actions(
@@ -613,7 +641,7 @@ def test_capital_capture_denies_income_then_regain_resumes(db_conn) -> None:
             assert int(cur.fetchone()[0]) == 0
         assert _hex_owner(db_conn, match_id, cap1) == auth1.slot
         # regained capital resumes income
-        assert _income_count(db_conn, match_id, f"t_s{auth1.slot}_inc_t3_%") == 2
+        assert _income_count(db_conn, match_id, f"t_s{auth1.slot}_inc_t3_%") == 3
     finally:
         _cleanup_match(db_conn, match_id)
 
@@ -668,7 +696,7 @@ def test_capital_suspension_lifted_when_vacated(db_conn) -> None:
             db_conn, match_id=match_id, slot=auth1.slot, actions=[], declare_pass=True
         )
         assert _turn_number(db_conn, match_id) == 3
-        assert _income_count(db_conn, match_id, f"t_s{auth1.slot}_inc_t2_%") == 2
+        assert _income_count(db_conn, match_id, f"t_s{auth1.slot}_inc_t2_%") == 3
     finally:
         _cleanup_match(db_conn, match_id)
 
@@ -699,7 +727,7 @@ def test_2p_mutual_capital_swap_with_income_after_swap(db_conn) -> None:
                 "UPDATE troops SET q=%s, r=%s WHERE match_id=%s AND troop_id='t_s2_1'",
                 (cap1[0], cap1[1], match_id),
             )
-        # owned=7 (income 2) leaves both counters >= 6 after the capital
+        # owned=7 (income 3: 1 base + 2 territory) leaves both counters >= 6 after the capital
         # ownership flips caused by the post-swap income spawns themselves
         _set_owned(db_conn, match_id, auth1.slot, 7)
         _set_owned(db_conn, match_id, auth2.slot, 7)
@@ -734,7 +762,7 @@ def test_2p_mutual_capital_swap_with_income_after_swap(db_conn) -> None:
             )
             rows = cur.fetchall()
         assert len(rows) == 1
-        assert (int(rows[0][0]), int(rows[0][1])) == cap2 and int(rows[0][2]) == 2
+        assert (int(rows[0][0]), int(rows[0][1])) == cap2 and int(rows[0][2]) == 3
         with db_conn.cursor() as cur:
             cur.execute(
                 """
@@ -746,7 +774,7 @@ def test_2p_mutual_capital_swap_with_income_after_swap(db_conn) -> None:
             )
             rows = cur.fetchall()
         assert len(rows) == 1
-        assert (int(rows[0][0]), int(rows[0][1])) == cap1 and int(rows[0][2]) == 2
+        assert (int(rows[0][0]), int(rows[0][1])) == cap1 and int(rows[0][2]) == 3
         # the swap is recorded in the turn delta effects
         with db_conn.cursor() as cur:
             cur.execute(
@@ -792,7 +820,7 @@ def test_non_mutual_capital_occupation_no_swap(db_conn) -> None:
         assert caps[auth1.slot] == cap1, "capitals must not swap on one-sided occupation"
         assert caps[auth2.slot] == cap2
         # p2's capital is occupied by an enemy -> p2 income denied; p1 income normal
-        assert _income_count(db_conn, match_id, f"t_s{auth1.slot}_inc_t1_%") == 2
+        assert _income_count(db_conn, match_id, f"t_s{auth1.slot}_inc_t1_%") == 3
         assert _income_count(db_conn, match_id, f"t_s{auth2.slot}_inc_t1_%") == 0
     finally:
         _cleanup_match(db_conn, match_id)

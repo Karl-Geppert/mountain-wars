@@ -228,6 +228,7 @@ def get_match(conn: psycopg.Connection, match_id: UUID) -> dict[str, Any]:
         "available_slots": max(available, 0),
         "turn": m.get("turn_number", 0),
         "result": m.get("result") or ("in_progress" if m["state"] == "ACTIVE" else None),
+        "end_reason": m.get("end_reason"),
         "winner_player_id": (
             player_id_for_slot(m["winner_slot"]) if m.get("winner_slot") else None
         ),
@@ -578,6 +579,7 @@ def get_state(conn: psycopg.Connection, match_id: UUID, auth: AuthContext) -> di
         "state": m["state"],
         "turn": turn,
         "turn_deadline": deadline,
+        "player_id": player_id_for_slot(auth.slot),
         "last_turn_seed": m.get("last_turn_seed"),
         "troops": own_troops,
         "visible_hexes": visible_hexes,
@@ -651,3 +653,371 @@ def rotate_spectator_token(
             extra={"match_id": str(match_id), "actor_slot": auth.slot},
         )
     return {"match_id": str(match_id), "spectator_token": token}
+
+
+def authenticate_spectator_token(
+    conn: psycopg.Connection, match_id: UUID, token: str
+) -> dict[str, Any]:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT match_id, spectator_token FROM matches WHERE match_id=%s",
+            (match_id,),
+        )
+        row = cur.fetchone()
+    if not row:
+        raise ServiceError(404, "not_found", "Match not found")
+    if not token or not row.get("spectator_token") or token != row["spectator_token"]:
+        raise ServiceError(401, "unauthorized", "Missing or invalid spectator credential")
+    return {"match_id": str(match_id)}
+
+
+def get_map_window(
+    conn: psycopg.Connection,
+    match_id: UUID,
+    q_min: int,
+    q_max: int,
+    r_min: int,
+    r_max: int,
+    max_hexes: int = 25000,
+) -> dict[str, Any]:
+    from mountain_wars.services import turns as turn_svc
+
+    turn_svc.maybe_auto_resolve(conn, match_id)
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT state, turn_number FROM matches WHERE match_id=%s",
+            (match_id,),
+        )
+        m = cur.fetchone()
+        if not m:
+            raise ServiceError(404, "not_found", "Match not found")
+        turn = int(m.get("turn_number") or 0)
+        cur.execute("SELECT radius FROM worlds WHERE match_id=%s", (match_id,))
+        wrow = cur.fetchone()
+        if not wrow:
+            raise ServiceError(404, "not_found", "World not found for match")
+        radius = int(wrow["radius"])
+
+    coords: list[tuple[int, int]] = []
+    for q in range(q_min, q_max + 1):
+        for r in range(r_min, r_max + 1):
+            if in_bounds(AxialCoord(q, r), radius):
+                coords.append((q, r))
+    if len(coords) > max_hexes:
+        raise ServiceError(
+            400,
+            "bad_request",
+            f"Requested window exceeds maximum hexes ({max_hexes})",
+        )
+
+    hexes: list[dict[str, Any]] = []
+    if coords:
+        qvals = [c[0] for c in coords]
+        rvals = [c[1] for c in coords]
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                WITH win AS (
+                  SELECT unnest(%s::int[]) AS q, unnest(%s::int[]) AS r
+                )
+                SELECT t.q, t.r, t.terrain, hs.owner_slot, dc.slot AS capital_player_slot
+                FROM win w
+                JOIN match_hex_terrain t ON t.match_id=%s AND t.q=w.q AND t.r=w.r
+                LEFT JOIN hex_state hs ON hs.match_id=t.match_id AND hs.q=t.q AND hs.r=t.r
+                LEFT JOIN designated_capitals dc ON dc.match_id=t.match_id AND dc.q=t.q AND dc.r=t.r
+                """,
+                (qvals, rvals, match_id),
+            )
+            hex_rows = [dict(r) for r in cur.fetchall()]
+            cur.execute(
+                """
+                WITH win AS (
+                  SELECT unnest(%s::int[]) AS q, unnest(%s::int[]) AS r
+                )
+                SELECT tr.q, tr.r, tr.slot, tr.troop_id
+                FROM win w
+                JOIN troops tr ON tr.match_id=%s AND tr.q=w.q AND tr.r=w.r AND tr.alive=TRUE
+                """,
+                (qvals, rvals, match_id),
+            )
+            occ_rows = cur.fetchall()
+        occ_map: dict[tuple[int, int], dict[int, list[str]]] = {}
+        for tr in occ_rows:
+            key = (int(tr["q"]), int(tr["r"]))
+            slot_map = occ_map.setdefault(key, {})
+            slot_map.setdefault(int(tr["slot"]), []).append(tr["troop_id"])
+
+        entrenched_set: set[tuple[int, int, int]] = set()
+        entrench_keys = [
+            (int(row["q"]), int(row["r"]), int(row["owner_slot"]))
+            for row in hex_rows
+            if row.get("owner_slot") is not None
+        ]
+        if entrench_keys:
+            eq = [k[0] for k in entrench_keys]
+            er = [k[1] for k in entrench_keys]
+            es = [k[2] for k in entrench_keys]
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    WITH wanted AS (
+                      SELECT unnest(%s::int[]) q, unnest(%s::int[]) r, unnest(%s::int[]) slot
+                    )
+                    SELECT e.q, e.r, e.controlling_slot, e.control_start_turn
+                    FROM wanted w
+                    JOIN entrenchment_tenure e
+                      ON e.match_id=%s AND e.q=w.q AND e.r=w.r AND e.controlling_slot=w.slot
+                    """,
+                    (eq, er, es, match_id),
+                )
+                for erow in cur.fetchall():
+                    if turn >= int(erow[3]) + 4:
+                        entrenched_set.add((int(erow[0]), int(erow[1]), int(erow[2])))
+
+        for row in hex_rows:
+            key = (int(row["q"]), int(row["r"]))
+            owner_slot = row.get("owner_slot")
+            cap_slot = row.get("capital_player_slot")
+            occupants = []
+            for s, tids in sorted(occ_map.get(key, {}).items()):
+                occupants.append(
+                    {
+                        "player_id": player_id_for_slot(s),
+                        "count": len(tids),
+                        "troop_ids": sorted(tids),
+                    }
+                )
+            ent = owner_slot is not None and (key[0], key[1], int(owner_slot)) in entrenched_set
+            hexes.append(
+                {
+                    "hex": {"q": key[0], "r": key[1]},
+                    "terrain": row["terrain"],
+                    "owner_player_id": player_id_for_slot(int(owner_slot)) if owner_slot else None,
+                    "capital_player_id": player_id_for_slot(int(cap_slot)) if cap_slot else None,
+                    "occupants": occupants,
+                    "entrenched": bool(ent),
+                }
+            )
+
+    return {
+        "window": {"q_min": q_min, "q_max": q_max, "r_min": r_min, "r_max": r_max},
+        "hexes": hexes,
+    }
+
+
+def get_replay(conn: psycopg.Connection, match_id: UUID) -> dict[str, Any]:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT match_id, state, result, winner_slot, initial_seed, end_reason
+            FROM matches WHERE match_id=%s
+            """,
+            (match_id,),
+        )
+        m = cur.fetchone()
+        if not m:
+            raise ServiceError(404, "not_found", "Match not found")
+        state = m["state"]
+        if state not in ("ACTIVE", "FINISHED"):
+            raise ServiceError(
+                409, "invalid_state", "Replay available for ACTIVE or FINISHED matches"
+            )
+
+        cur.execute(
+            "SELECT turn_number, delta FROM turn_deltas WHERE match_id=%s ORDER BY turn_number",
+            (match_id,),
+        )
+        deltas = cur.fetchall()
+        cur.execute(
+            """
+            SELECT turn_number, slot, troop_id, action_type, payload
+            FROM turn_actions WHERE match_id=%s ORDER BY turn_number, slot, troop_id
+            """,
+            (match_id,),
+        )
+        action_rows = cur.fetchall()
+        cur.execute(
+            """
+            SELECT a.turn_number, a.attack_id, a.attacker_slot, a.defender_slot, a.kind,
+                   s.step_index, s.dice_a, s.dice_b, s.pairs_a, s.pairs_b, s.status, s.outcome
+            FROM attacks a
+            LEFT JOIN combat_steps s ON s.match_id=a.match_id AND s.contest_id=a.contest_id
+            WHERE a.match_id=%s
+            ORDER BY a.turn_number, a.attack_id, s.step_index
+            """,
+            (match_id,),
+        )
+        dice_rows = cur.fetchall()
+
+    actions_by_turn: dict[int, list[dict[str, Any]]] = {}
+    for a in action_rows:
+        tn = int(a["turn_number"])
+        rec = {
+            "player_id": player_id_for_slot(int(a["slot"])),
+            "troop_id": a["troop_id"],
+            "type": a["action_type"],
+        }
+        payload = a.get("payload") or {}
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except Exception:
+                payload = {}
+        if isinstance(payload, dict):
+            rec.update(payload)
+        actions_by_turn.setdefault(tn, []).append(rec)
+
+    dice_by_turn: dict[int, list[dict[str, Any]]] = {}
+    for d in dice_rows:
+        tn = int(d["turn_number"])
+        rec: dict[str, Any] = {
+            "attack_id": d["attack_id"],
+            "attacker_player_id": player_id_for_slot(int(d["attacker_slot"])),
+            "kind": d.get("kind"),
+        }
+        if d.get("defender_slot") is not None:
+            rec["defender_player_id"] = player_id_for_slot(int(d["defender_slot"]))
+        if d.get("step_index") is not None:
+            rec["step_index"] = int(d["step_index"])
+            rec["attacker_dice"] = d.get("dice_a") or []
+            rec["defender_dice"] = d.get("dice_b") or []
+            rec["pairs_a"] = d.get("pairs_a") or []
+            rec["pairs_b"] = d.get("pairs_b") or []
+            rec["step_status"] = d.get("status")
+            if d.get("outcome") is not None:
+                rec["outcome"] = d.get("outcome")
+        dice_by_turn.setdefault(tn, []).append(rec)
+
+    turns: list[dict[str, Any]] = []
+    for drow in deltas:
+        tn = int(drow["turn_number"])
+        delta = drow.get("delta") or {}
+        if isinstance(delta, str):
+            try:
+                delta = json.loads(delta)
+            except Exception:
+                delta = {}
+        seed = delta.get("seed")
+        turns.append(
+            {
+                "turn": tn,
+                "seed": int(seed) if seed is not None else tn,
+                "actions": actions_by_turn.get(tn, []),
+                "dice_results": dice_by_turn.get(tn, []),
+            }
+        )
+
+    winner_slot = m.get("winner_slot")
+    result = m.get("result") or ("in_progress" if state == "ACTIVE" else "draw")
+    return {
+        "match_id": str(match_id),
+        "state": state,
+        "result": result,
+        "end_reason": m.get("end_reason"),
+        "winner_player_id": (
+            player_id_for_slot(int(winner_slot)) if winner_slot is not None else None
+        ),
+        "initial_seed": int(m["initial_seed"]) if m.get("initial_seed") is not None else 0,
+        "world_definition_ref": str(match_id),
+        "turns": turns,
+    }
+
+
+def get_match_bot_stats(conn: psycopg.Connection, match_id: UUID, bot_id: str) -> dict[str, Any]:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT state, result, winner_slot FROM matches WHERE match_id=%s", (match_id,))
+        m = cur.fetchone()
+        if not m:
+            raise ServiceError(404, "not_found", "Match or bot not found")
+        cur.execute(
+            "SELECT slot, bot_id FROM match_players WHERE match_id=%s AND bot_id=%s",
+            (match_id, bot_id),
+        )
+        p = cur.fetchone()
+        if not p:
+            raise ServiceError(404, "not_found", "Match or bot not found")
+        slot = int(p["slot"])
+        cur.execute(
+            """
+            SELECT turn_number, COUNT(*) AS n
+            FROM turn_actions WHERE match_id=%s AND slot=%s
+            GROUP BY turn_number ORDER BY turn_number
+            """,
+            (match_id, slot),
+        )
+        actions_per_turn = [int(r["n"]) for r in cur.fetchall()]
+    result = "in_progress"
+    if m.get("result") == "win":
+        result = "win" if m.get("winner_slot") == slot else "loss"
+    elif m.get("result") in ("draw", "cancelled"):
+        result = str(m["result"])
+    return {
+        "match_id": str(match_id),
+        "bot_id": bot_id,
+        "player_id": player_id_for_slot(slot),
+        "actions_per_turn": actions_per_turn,
+        "time_to_submit_percentiles_ms": {"p50": 0, "p95": 0, "p99": 0},
+        "timeout_count": 0,
+        "combat_outcomes": {
+            "attacks_won": 0,
+            "attacks_lost": 0,
+            "defenses_won": 0,
+            "defenses_lost": 0,
+        },
+        "result": result,
+    }
+
+
+def get_aggregate_bot_stats(conn: psycopg.Connection, bot_id: str) -> dict[str, Any]:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT 1 FROM bots WHERE bot_id=%s", (bot_id,))
+        if not cur.fetchone():
+            raise ServiceError(404, "not_found", "Bot not found")
+        cur.execute(
+            """
+            SELECT mp.match_id, mp.slot, m.result, m.winner_slot
+            FROM match_players mp
+            JOIN matches m ON m.match_id=mp.match_id
+            WHERE mp.bot_id=%s
+            ORDER BY m.created_at
+            """,
+            (bot_id,),
+        )
+        rows = cur.fetchall()
+    matches_played = len(rows)
+    wins = 0
+    trends: list[dict[str, Any]] = []
+    for r in rows:
+        slot = int(r["slot"])
+        result = "in_progress"
+        if r.get("result") == "win":
+            result = "win" if r.get("winner_slot") == slot else "loss"
+        elif r.get("result") in ("draw", "cancelled"):
+            result = str(r["result"])
+        if result == "win":
+            wins += 1
+        with conn.cursor() as cur2:
+            cur2.execute(
+                """
+                SELECT COUNT(*)::float / GREATEST(COUNT(DISTINCT turn_number),1)
+                FROM turn_actions WHERE match_id=%s AND slot=%s
+                """,
+                (r["match_id"], slot),
+            )
+            avg_row = cur2.fetchone()
+        avg_actions = float(avg_row[0]) if avg_row and avg_row[0] is not None else 0.0
+        trends.append(
+            {
+                "match_id": str(r["match_id"]),
+                "result": result,
+                "actions_per_turn_avg": avg_actions,
+                "timeout_count": 0,
+            }
+        )
+    win_rate = (wins / matches_played) if matches_played else 0.0
+    return {
+        "bot_id": bot_id,
+        "matches_played": matches_played,
+        "win_rate": win_rate,
+        "per_match_trends": trends,
+    }

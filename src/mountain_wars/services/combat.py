@@ -28,6 +28,7 @@ from uuid import UUID
 import psycopg
 from psycopg.rows import dict_row
 
+from mountain_wars import metrics
 from mountain_wars.services.matches import ServiceError
 
 
@@ -651,6 +652,9 @@ def _resolve_step(
             affected=affected,
         )
         status = "repelled" if forfeit_a else "resolved"
+        if forfeit_a:
+            metrics.TIMEOUTS_TOTAL.labels(match_id=str(match_id), kind="assignment_forfeit").inc()
+            metrics.REPELS_TOTAL.labels(match_id=str(match_id)).inc()
     else:
         outcome = _resolve_contested_pair_step(
             conn,
@@ -665,6 +669,8 @@ def _resolve_step(
             forfeit_b=forfeit_b,
         )
         status = "forfeited" if (forfeit_a or forfeit_b) else "resolved"
+        if forfeit_a or forfeit_b:
+            metrics.TIMEOUTS_TOTAL.labels(match_id=str(match_id), kind="assignment_forfeit").inc()
 
     with conn.cursor() as cur:
         cur.execute(
@@ -932,6 +938,8 @@ def _finalize_contest(
 
     for row in atk_rows:
         status = "resolved" if winner == int(row["attacker_slot"]) else "repelled"
+        if status == "repelled":
+            metrics.REPELS_TOTAL.labels(match_id=str(match_id)).inc()
         with conn.cursor() as cur:
             cur.execute(
                 "UPDATE attacks SET status=%s WHERE match_id=%s AND attack_id=%s",

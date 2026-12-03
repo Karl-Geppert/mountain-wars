@@ -1,0 +1,46 @@
+groups:
+  - name: mountain-wars
+    rules:
+      - alert: TurnResolutionFailures
+        expr: increase(mountain_wars_errors_total{kind="turn_resolution_failure"}[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Turn resolution failures detected"
+          description: "One or more turn resolution failures occurred in the last 5 minutes."
+
+      - alert: ServiceDown
+        expr: up{job="mountain-wars"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Mountain Wars service down"
+          description: "The Mountain Wars service is unreachable."
+
+      - alert: TurnResolutionPunctualityBurnRateFast
+        expr: |
+          (
+            1 - avg_over_time(mountain_wars_turn_resolution_punctuality_ratio[1h])
+          ) > (14.4 * 0.001)
+        for: 2m
+        labels:
+          severity: page
+          slo: turn_resolution_punctuality
+        annotations:
+          summary: "Fast burn on turn-resolution punctuality SLO"
+          description: "Resolution punctuality SLO is burning too fast (1h window)."
+
+      - alert: ApiLatencyP99BurnRateFast
+        expr: |
+          (
+            1 - avg_over_time(mountain_wars_api_latency_slo_ratio[1h])
+          ) > (14.4 * 0.005)
+        for: 2m
+        labels:
+          severity: page
+          slo: api_latency_p99
+        annotations:
+          summary: "Fast burn on API p99 latency SLO"
+          description: "API latency SLO is burning too fast (1h window)."

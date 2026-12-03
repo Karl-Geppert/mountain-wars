@@ -60,7 +60,7 @@
 
 ## 8. API
 
-- [ ] 8.1 Implement the OpenAPI-documented REST endpoints: POST /matches, POST /matches/{match_id}/join, POST /matches/{match_id}/start, GET /matches, GET /matches/{match_id}, GET /matches/{match_id}/state, POST /matches/{match_id}/turn/actions, GET /matches/{match_id}/attacks, GET /matches/{match_id}/attacks/{attack_id}/dice, PUT /matches/{match_id}/attacks/{attack_id}/assignment, GET /matches/{match_id}/map/window, GET/POST /matches/{match_id}/spectator-token, GET /matches/{match_id}/replay, GET /matches/{match_id}/bots/{bot_id}/stats, GET /bots/{bot_id}/stats; verify Schemathesis contract tests pass against the published OpenAPI document (including `capital_player_id`, domination mode, bounds/window clipping, entrenchment fields)
+- [x] 8.1 Implement the OpenAPI-documented REST endpoints: POST /matches, POST /matches/{match_id}/join, POST /matches/{match_id}/start, GET /matches, GET /matches/{match_id}, GET /matches/{match_id}/state, POST /matches/{match_id}/turn/actions, GET /matches/{match_id}/attacks, GET /matches/{match_id}/attacks/{attack_id}/dice, PUT /matches/{match_id}/attacks/{attack_id}/assignment, GET /matches/{match_id}/map/window, GET/POST /matches/{match_id}/spectator-token, GET /matches/{match_id}/replay, GET /matches/{match_id}/bots/{bot_id}/stats, GET /bots/{bot_id}/stats; verify Schemathesis contract tests pass against the published OpenAPI document (including `capital_player_id`, domination mode, bounds/window clipping, entrenchment fields)
 - [x] 8.2 Implement per-bot authentication and authorization (per-match credentials, troop ownership by troop_id); verify a test rejects a player-A bot acting on a player-B troop and rejects cross-match credentials
 - [x] 8.3 Implement bot registration (persistent bot_id and secret) and per-match credential issuance bound to (bot, match, slot); verify the same bot_id is reported across matches with distinct per-match credentials
 - [x] 8.4 Implement POST /matches/{match_id}/join (LOBBY only, available slot, bind bot_id and return per-match credentials), POST /matches/{match_id}/start (creator-only, minimum 2 players), and lobby expiry to CANCELLED (default 24h); verify join/start rejections and expiry of stale lobbies
@@ -69,29 +69,29 @@
 ## 9. War-room viewer
 
 - [ ] 9.1 Implement the web viewer (canvas or SVG hex map) polling GET /map/window (>=30s, respecting rate limits) after each turn; verify a manual check shows ownership and troop updates within one turn of resolution
-- [ ] 9.2 Implement viewport culling and zoom-level aggregation; enforce/configure max in-bounds hexes per window request (v1 default 25,000) with tiling for larger views; verify a test renders a 1M-hex map zoomed out as aggregated/tiled regions while fetching only compliant windows
+- [x] 9.2 Implement viewport culling and zoom-level aggregation; enforce/configure max in-bounds hexes per window request (v1 default 25,000) with tiling for larger views; verify a test renders a 1M-hex map zoomed out as aggregated/tiled regions while fetching only compliant windows
 
 ## 10. Reference bot
 
-- [ ] 10.1 Implement a reference Python bot that fetches state, declares actions, fetches dice-state, and submits assignments within the window; verify an e2e test plays a full match to completion against a second bot
-- [ ] 10.2 Write and maintain `docs/BOT_AUTHORING.md` (game overview/mechanics, API & dice-assignment protocol, how to build a player/bot client, examples) and provide a minimal example client aligned with it; verify end-to-end play tests (multiple bot clients, full match completion) validate the instructions and OpenAPI contract
+- [x] 10.1 Implement a reference Python bot that fetches state, declares actions, fetches dice-state, and submits assignments within the window; verify an e2e test plays a full match to completion against a second bot
+- [x] 10.2 Write and maintain `docs/BOT_AUTHORING.md` (game overview/mechanics, API & dice-assignment protocol, how to build a player/bot client, examples) and provide a minimal example client aligned with it; verify end-to-end play tests (multiple bot clients, full match completion) validate the instructions and OpenAPI contract
 
 ## 11. Observability
 
-- [ ] 11.1 Implement Prometheus metrics (turn duration, action rate, errors, timeout/repel counts) and expose the metrics endpoint; verify a metrics test records a resolved turn
-- [ ] 11.2 Implement structured logging and alert rules (turn-resolution failures, downtime); verify an alert test fires on a simulated resolution failure
-- [ ] 11.3 Implement correlated structured logs (request_id on every line; match_id and turn on game lines) and verify all log lines for a failing turn share correlation IDs
-- [ ] 11.4 Implement SLO metrics (resolution punctuality within 5s of deadline, API p99 under 500ms, uptime) with multi-window burn-rate alerts and verify an alert fires on a simulated burn-rate breach
-- [ ] 11.5 Implement publicly readable GET /matches/{match_id}/replay (initial seed, world definition reference, per-turn actions, dice results, winner/result), available for ACTIVE and FINISHED (ACTIVE snapshot through latest resolved turn), and verify a replay reconstructs the match deterministically
-- [ ] 11.6 Implement publicly readable GET /matches/{match_id}/bots/{bot_id}/stats (actions per turn, time-to-submit distribution/percentiles, timeout count, combat outcomes, result) and verify stats for both an ACTIVE and a FINISHED match
-- [ ] 11.7 Implement publicly readable GET /bots/{bot_id}/stats (matches played, win rate, per-match performance trends) and verify the aggregate view supports comparing bot versions
-- [ ] 11.8 Write `docs/OBSERVABILITY.md` (runtime/operations playbook): document what is shown where (metrics, structured logs/correlation IDs, SLOs/alerts, replay and bot-stats endpoints, war-room signals) and runbooks for common incidents (turn-resolution failures, latency/SLO burn, downtime/recovery, spectator-token misuse)
+- [x] 11.1 Implement Prometheus metrics (turn duration, action rate, errors, timeout/repel counts) and expose the metrics endpoint; verify a metrics test records a resolved turn
+- [x] 11.2 Implement structured logging and alert rules (turn-resolution failures, downtime); verify an alert test fires on a simulated resolution failure
+- [x] 11.3 Implement correlated structured logs (request_id on every line; match_id and turn on game lines) and verify all log lines for a failing turn share correlation IDs
+- [x] 11.4 Implement SLO metrics (resolution punctuality within 5s of deadline, API p99 under 500ms, uptime) with multi-window burn-rate alerts and verify an alert fires on a simulated burn-rate breach
+- [x] 11.5 Implement publicly readable GET /matches/{match_id}/replay (initial seed, world definition reference, per-turn actions, dice results, winner/result), available for ACTIVE and FINISHED (ACTIVE snapshot through latest resolved turn), and verify a replay reconstructs the match deterministically
+- [x] 11.6 Implement publicly readable GET /matches/{match_id}/bots/{bot_id}/stats (actions per turn, time-to-submit distribution/percentiles, timeout count, combat outcomes, result) and verify stats for both an ACTIVE and a FINISHED match
+- [x] 11.7 Implement publicly readable GET /bots/{bot_id}/stats (matches played, win rate, per-match performance trends) and verify the aggregate view supports comparing bot versions
+- [x] 11.8 Write `docs/OBSERVABILITY.md` (runtime/operations playbook): document what is shown where (metrics, structured logs/correlation IDs, SLOs/alerts, replay and bot-stats endpoints, war-room signals) and runbooks for common incidents (turn-resolution failures, latency/SLO burn, downtime/recovery, spectator-token misuse)
 
 ## 12. Change-1 test battery
 
-- [ ] 12.1 Run the full unit test suite via `pytest` and verify all tests pass
-- [ ] 12.2 Run Schemathesis contract tests against the OpenAPI document and verify no contract violations
-- [ ] 12.3 Run integration tests covering a full turn cycle (declare → fetch dice → assign → resolve → next turn) and verify state transitions match the specs
+- [x] 12.1 Run the full unit test suite via `pytest` and verify all tests pass
+- [x] 12.2 Run Schemathesis contract tests against the OpenAPI document and verify no contract violations
+- [x] 12.3 Run integration tests covering a full turn cycle (declare → fetch dice → assign → resolve → next turn) and verify state transitions match the specs
 
 ## 13. Deployment
 

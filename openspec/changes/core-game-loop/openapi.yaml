@@ -2,31 +2,32 @@ openapi: 3.1.0
 info:
   title: Mountain Wars API
   version: 0.1.0-draft
-  description: |
-    Draft REST/JSON contract for core-game-loop (amended spec). Server-authoritative;
+  description: 'Draft REST/JSON contract for core-game-loop (amended spec). Server-authoritative;
+
     clients never submit die values (index-based assignments only). All match-scoped
+
     mutating operations require a per-match credential bound to (bot, match, slot).
+
     Shapes marked in descriptions as [SUGGESTED] are implementation choices to confirm.
 
+    '
 servers:
-  - url: /
-    description: Server root
-
+- url: /
+  description: Server root
 tags:
-  - name: bots
-  - name: matches
-  - name: state
-  - name: actions
-  - name: attacks
-  - name: war-room
-
+- name: bots
+- name: matches
+- name: state
+- name: actions
+- name: attacks
+- name: war-room
 security:
-  - MatchToken: []
-
+- MatchToken: []
 paths:
   /bots/register:
     post:
-      tags: [bots]
+      tags:
+      - bots
       summary: Register a bot identity (global, once)
       description: Returns persistent bot_id and secret for use across matches.
       security: []
@@ -56,17 +57,21 @@ paths:
           description: Bad request
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 badRequest:
                   value:
-                    error: { code: bad_request, message: Invalid registration payload }
-
+                    error:
+                      code: bad_request
+                      message: Invalid registration payload
   /matches:
     post:
-      tags: [matches]
+      tags:
+      - matches
       summary: Create a match (LOBBY)
-      description: Creates a LOBBY, assigns creator to a slot, returns match_id and creator per-match credentials.
+      description: Creates a LOBBY, assigns creator to a slot, returns match_id and
+        creator per-match credentials.
       security: []
       requestBody:
         required: true
@@ -79,7 +84,9 @@ paths:
                 value:
                   world:
                     seed: 12345
-                    generator: { size: 100, water_ratio: 0.25 }
+                    generator:
+                      size: 100
+                      water_ratio: 0.25
                   player_count: 2
                   mode: domination
                   turn_length_seconds: 30
@@ -101,7 +108,10 @@ paths:
                     starting_troops_per_player: 3
                     player_count: 2
                     roster:
-                      - { slot: 1, bot_id: bot_7f3a, player_id: p_1, role: creator }
+                    - slot: 1
+                      bot_id: bot_7f3a
+                      player_id: p_1
+                      role: creator
                     available_slots: 1
                     created_at: '2026-11-10T12:00:00Z'
                     expires_at: '2026-11-11T12:00:00Z'
@@ -113,22 +123,33 @@ paths:
           description: Bad request
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 badRequest:
                   value:
-                    error: { code: bad_request, message: Invalid match parameters }
+                    error:
+                      code: bad_request
+                      message: Invalid match parameters
+        '401':
+          description: Missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                ? ''
+                : '#/components/schemas/ErrorResponse'
     get:
-      tags: [matches]
+      tags:
+      - matches
       summary: List matches
       description: Discover matches with state, roster, and available slots.
       security: []
       parameters:
-        - in: query
-          name: state
-          schema:
-            $ref: '#/components/schemas/MatchState'
-          description: Filter by match state (e.g. LOBBY).
+      - in: query
+        name: state
+        schema:
+          $ref: '#/components/schemas/MatchState'
+        description: Filter by match state (e.g. LOBBY).
       responses:
         '200':
           description: Match list
@@ -140,23 +161,32 @@ paths:
                 default:
                   value:
                     matches:
-                      - match_id: m_1001
-                        state: LOBBY
-                        mode: domination
-                        turn_length_seconds: 30
-                        starting_troops_per_player: 3
-                        player_count: 2
-                        roster:
-                          - { slot: 1, bot_id: bot_7f3a, player_id: p_1, role: creator }
-                        available_slots: 1
-                        created_at: '2026-11-10T12:00:00Z'
-                        expires_at: '2026-11-11T12:00:00Z'
-
+                    - match_id: m_1001
+                      state: LOBBY
+                      mode: domination
+                      turn_length_seconds: 30
+                      starting_troops_per_player: 3
+                      player_count: 2
+                      roster:
+                      - slot: 1
+                        bot_id: bot_7f3a
+                        player_id: p_1
+                        role: creator
+                      available_slots: 1
+                      created_at: '2026-11-10T12:00:00Z'
+                      expires_at: '2026-11-11T12:00:00Z'
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /matches/{match_id}:
     parameters:
-      - $ref: '#/components/parameters/MatchId'
+    - $ref: '#/components/parameters/MatchId'
     get:
-      tags: [matches]
+      tags:
+      - matches
       summary: Inspect a match
       security: []
       responses:
@@ -177,8 +207,14 @@ paths:
                     player_count: 2
                     effective_player_count: 2
                     roster:
-                      - { slot: 1, bot_id: bot_7f3a, player_id: p_1, role: creator }
-                      - { slot: 2, bot_id: bot_c912, player_id: p_2, role: player }
+                    - slot: 1
+                      bot_id: bot_7f3a
+                      player_id: p_1
+                      role: creator
+                    - slot: 2
+                      bot_id: bot_c912
+                      player_id: p_2
+                      role: player
                     available_slots: 0
                     turn: 3
                     turn_deadline: '2026-11-10T12:01:30Z'
@@ -187,19 +223,29 @@ paths:
           description: Not found
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 notFound:
                   value:
-                    error: { code: not_found, message: Match not found }
-
+                    error:
+                      code: not_found
+                      message: Match not found
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /matches/{match_id}/join:
     parameters:
-      - $ref: '#/components/parameters/MatchId'
+    - $ref: '#/components/parameters/MatchId'
     post:
-      tags: [matches]
+      tags:
+      - matches
       summary: Join a LOBBY match
-      description: Registered bot presents identity; binds an available slot and returns per-match credentials for (bot, match, slot).
+      description: Registered bot presents identity; binds an available slot and returns
+        per-match credentials for (bot, match, slot).
       security: []
       requestBody:
         required: true
@@ -233,20 +279,26 @@ paths:
           description: Missing or invalid credentials
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 unauthorized:
                   value:
-                    error: { code: unauthorized, message: Invalid bot credentials }
+                    error:
+                      code: unauthorized
+                      message: Invalid bot credentials
         '404':
           description: Not found
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 notFound:
                   value:
-                    error: { code: not_found, message: Match not found }
+                    error:
+                      code: not_found
+                      message: Match not found
         '409':
           description: Match not joinable (full, not LOBBY, or cancelled/expired)
           content:
@@ -255,15 +307,26 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               examples:
                 notJoinable:
-                  value: { error: { code: match_not_joinable, message: Match is not joinable } }
-
+                  value:
+                    error:
+                      code: match_not_joinable
+                      message: Match is not joinable
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /matches/{match_id}/start:
     parameters:
-      - $ref: '#/components/parameters/MatchId'
+    - $ref: '#/components/parameters/MatchId'
     post:
-      tags: [matches]
+      tags:
+      - matches
       summary: Start a match (creator only)
-      description: Requires >= 2 joined players (partial roster allowed, up to player_count); transitions LOBBY -> ACTIVE, freezes roster, reverts unfilled-slot capitals, and begins first turn.
+      description: Requires >= 2 joined players (partial roster allowed, up to player_count);
+        transitions LOBBY -> ACTIVE, freezes roster, reverts unfilled-slot capitals,
+        and begins first turn.
       requestBody:
         required: false
         content:
@@ -297,26 +360,38 @@ paths:
                     turn_deadline: '2026-11-10T12:05:30Z'
                     effective_player_count: 2
                     roster:
-                      - { slot: 1, bot_id: bot_7f3a, player_id: p_1, role: creator }
-                      - { slot: 2, bot_id: bot_c912, player_id: p_2, role: player }
+                    - slot: 1
+                      bot_id: bot_7f3a
+                      player_id: p_1
+                      role: creator
+                    - slot: 2
+                      bot_id: bot_c912
+                      player_id: p_2
+                      role: player
         '401':
           description: Missing or invalid credentials
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 unauthorized:
                   value:
-                    error: { code: unauthorized, message: Missing or invalid match credential }
+                    error:
+                      code: unauthorized
+                      message: Missing or invalid match credential
         '403':
           description: Not authorized (creator only)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 notCreator:
                   value:
-                    error: { code: not_creator, message: Only the match creator may start the match }
+                    error:
+                      code: not_creator
+                      message: Only the match creator may start the match
         '409':
           description: Invalid state (e.g. < 2 players)
           content:
@@ -325,15 +400,25 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               examples:
                 invalidState:
-                  value: { error: { code: invalid_state, message: At least 2 players required to start } }
-
+                  value:
+                    error:
+                      code: invalid_state
+                      message: At least 2 players required to start
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /matches/{match_id}/state:
     parameters:
-      - $ref: '#/components/parameters/MatchId'
+    - $ref: '#/components/parameters/MatchId'
     get:
-      tags: [state]
+      tags:
+      - state
       summary: Get current turn state (player-scoped, fog-of-war)
-      description: Returns own troops (stable troop_id), visible hexes, turn deadline, turn number. Never the whole map.
+      description: Returns own troops (stable troop_id), visible hexes, turn deadline,
+        turn number. Never the whole map.
       responses:
         '200':
           description: Turn state
@@ -349,61 +434,93 @@ paths:
                     turn_deadline: '2026-11-10T12:00:30Z'
                     player_id: p_1
                     troops:
-                      - { troop_id: t_p1_1, hex: { q: 0, r: 0 } }
-                      - { troop_id: t_p1_2, hex: { q: 0, r: 0 } }
-                      - { troop_id: t_p1_3, hex: { q: 0, r: 0 } }
+                    - troop_id: t_p1_1
+                      hex:
+                        q: 0
+                        r: 0
+                    - troop_id: t_p1_2
+                      hex:
+                        q: 0
+                        r: 0
+                    - troop_id: t_p1_3
+                      hex:
+                        q: 0
+                        r: 0
                     visible_hexes:
-                      - hex: { q: 0, r: 0 }
-                        terrain: city
-                        owner_player_id: p_1
-                        capital_player_id: p_1
-                        occupants:
-                          - player_id: p_1
-                            count: 3
-                            troop_ids: [t_p1_1, t_p1_2, t_p1_3]
-                        entrenched: false
-                      - hex: { q: 1, r: 0 }
-                        terrain: land
-                        owner_player_id: null
-                        capital_player_id: null
-                        occupants: []
-                        entrenched: false
+                    - hex:
+                        q: 0
+                        r: 0
+                      terrain: city
+                      owner_player_id: p_1
+                      capital_player_id: p_1
+                      occupants:
+                      - player_id: p_1
+                        count: 3
+                        troop_ids:
+                        - t_p1_1
+                        - t_p1_2
+                        - t_p1_3
+                      entrenched: false
+                    - hex:
+                        q: 1
+                        r: 0
+                      terrain: land
+                      owner_player_id: null
+                      capital_player_id: null
+                      occupants: []
+                      entrenched: false
                     last_turn_seed: null
         '401':
           description: Missing or invalid credentials
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 unauthorized:
                   value:
-                    error: { code: unauthorized, message: Missing or invalid match credential }
+                    error:
+                      code: unauthorized
+                      message: Missing or invalid match credential
         '403':
           description: Not authorized
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 crossMatch:
                   value:
-                    error: { code: cross_match_credential, message: Credential is not valid for this match }
+                    error:
+                      code: cross_match_credential
+                      message: Credential is not valid for this match
         '404':
           description: Not found
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 notFound:
                   value:
-                    error: { code: not_found, message: Match not found }
-
+                    error:
+                      code: not_found
+                      message: Match not found
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /matches/{match_id}/turn/actions:
     parameters:
-      - $ref: '#/components/parameters/MatchId'
+    - $ref: '#/components/parameters/MatchId'
     post:
-      tags: [actions]
+      tags:
+      - actions
       summary: Submit per-troop actions for the current turn
-      description: Each action identifies troop_id. One action per troop per turn; rate-limited/capped. pass flag declares no further actions.
+      description: Each action identifies troop_id. One action per troop per turn;
+        rate-limited/capped. pass flag declares no further actions.
       requestBody:
         required: true
         content:
@@ -414,9 +531,15 @@ paths:
               mixed:
                 value:
                   actions:
-                    - { type: look, troop_id: t_p1_1 }
-                    - { type: move, troop_id: t_p1_2, to: { q: 1, r: 0 } }
-                    - { type: defend, troop_id: t_p1_3 }
+                  - type: look
+                    troop_id: t_p1_1
+                  - type: move
+                    troop_id: t_p1_2
+                    to:
+                      q: 1
+                      r: 0
+                  - type: defend
+                    troop_id: t_p1_3
                   pass: false
               passOnly:
                 value:
@@ -434,68 +557,91 @@ paths:
                   value:
                     turn: 1
                     accepted:
-                      - { troop_id: t_p1_2, type: move }
+                    - troop_id: t_p1_2
+                      type: move
                     rejected:
-                      - { troop_id: t_p1_9, type: move, code: invalid_action, message: Troop not found or not owned }
+                    - troop_id: t_p1_9
+                      type: move
+                      code: invalid_action
+                      message: Troop not found or not owned
                     passed: false
         '400':
           description: Bad request
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 badRequest:
                   value:
-                    error: { code: bad_request, message: Malformed actions payload }
+                    error:
+                      code: bad_request
+                      message: Malformed actions payload
         '401':
           description: Missing or invalid credentials
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 unauthorized:
                   value:
-                    error: { code: unauthorized, message: Missing or invalid match credential }
+                    error:
+                      code: unauthorized
+                      message: Missing or invalid match credential
         '403':
           description: Not authorized
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 forbidden:
                   value:
-                    error: { code: forbidden, message: Cannot act for another player }
+                    error:
+                      code: forbidden
+                      message: Cannot act for another player
         '409':
           description: Turn window closed or conflict
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 windowClosed:
                   value:
-                    error: { code: turn_window_closed, message: Turn window is closed }
+                    error:
+                      code: turn_window_closed
+                      message: Turn window is closed
                 alreadyActed:
                   value:
-                    error: { code: troop_already_acted, message: Troop has already acted this turn }
+                    error:
+                      code: troop_already_acted
+                      message: Troop has already acted this turn
         '429':
           description: Rate limited
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 rateLimited:
-                  value: { error: { code: rate_limit, message: Rate limit exceeded } }
-
+                  value:
+                    error:
+                      code: rate_limit
+                      message: Rate limit exceeded
   /matches/{match_id}/attacks:
     parameters:
-      - $ref: '#/components/parameters/MatchId'
+    - $ref: '#/components/parameters/MatchId'
     get:
-      tags: [attacks]
+      tags:
+      - attacks
       summary: List my attack/contest units for the current turn
-      description: >
-        Returns the caller's addressable attack and contest units for the current turn,
-        including their pending staged combat step (contested pairing or occupied-hex
-        sub-resolution) where applicable.
+      description: 'Returns the caller''s addressable attack and contest units for
+        the current turn, including their pending staged combat step (contested pairing
+        or occupied-hex sub-resolution) where applicable.
+
+        '
       responses:
         '200':
           description: Attack/contest units
@@ -508,51 +654,71 @@ paths:
                   value:
                     turn: 2
                     attacks:
-                      - attack_id: atk_501
-                        kind: occupied
-                        attacker_player_id: p_1
-                        target_hex: { q: 2, r: 1 }
-                        attacking_troop_ids: [t_p1_2, t_p1_3]
-                        status: awaiting_assignment
-                      - attack_id: cst_502
-                        kind: contested_entry
-                        attacker_player_id: p_1
-                        target_hex: { q: 0, r: 3 }
-                        attacking_troop_ids: [t_p1_7]
-                        status: awaiting_assignment
-                        contest_id: cst_502
-                        step_index: 1
-                        step_status: awaiting_assignment
+                    - attack_id: atk_501
+                      kind: occupied
+                      attacker_player_id: p_1
+                      target_hex:
+                        q: 2
+                        r: 1
+                      attacking_troop_ids:
+                      - t_p1_2
+                      - t_p1_3
+                      status: awaiting_assignment
+                    - attack_id: cst_502
+                      kind: contested_entry
+                      attacker_player_id: p_1
+                      target_hex:
+                        q: 0
+                        r: 3
+                      attacking_troop_ids:
+                      - t_p1_7
+                      status: awaiting_assignment
+                      contest_id: cst_502
+                      step_index: 1
+                      step_status: awaiting_assignment
         '401':
           description: Missing or invalid credentials
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 unauthorized:
                   value:
-                    error: { code: unauthorized, message: Missing or invalid match credential }
+                    error:
+                      code: unauthorized
+                      message: Missing or invalid match credential
         '403':
           description: Not authorized
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 forbidden:
                   value:
-                    error: { code: forbidden, message: Not authorized to view these attacks }
-
+                    error:
+                      code: forbidden
+                      message: Not authorized to view these attacks
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /matches/{match_id}/attacks/{attack_id}/dice:
     parameters:
-      - $ref: '#/components/parameters/MatchId'
-      - $ref: '#/components/parameters/AttackId'
+    - $ref: '#/components/parameters/MatchId'
+    - $ref: '#/components/parameters/AttackId'
     get:
-      tags: [attacks]
+      tags:
+      - attacks
       summary: Fetch dice-state for an attack (pending step)
-      description: >
-        Returns attacker and opposing dice keyed by index (values server-rolled) for the
-        unit's currently pending staged combat step. Dice counts reflect the troops
-        committed/present at that step (cumulative losses / evolved occupants).
+      description: 'Returns attacker and opposing dice keyed by index (values server-rolled)
+        for the unit''s currently pending staged combat step. Dice counts reflect
+        the troops committed/present at that step (cumulative losses / evolved occupants).
+
+        '
       responses:
         '200':
           description: Dice state
@@ -565,52 +731,73 @@ paths:
                   value:
                     attack_id: atk_501
                     attacker_dice:
-                      - { index: 0, value: 3 }
-                      - { index: 1, value: 4 }
-                      - { index: 2, value: 6 }
+                    - index: 0
+                      value: 3
+                    - index: 1
+                      value: 4
+                    - index: 2
+                      value: 6
                     defender_dice:
-                      - { index: 0, value: 4 }
-                      - { index: 1, value: 5 }
+                    - index: 0
+                      value: 4
+                    - index: 1
+                      value: 5
         '401':
           description: Missing or invalid credentials
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 unauthorized:
                   value:
-                    error: { code: unauthorized, message: Missing or invalid match credential }
+                    error:
+                      code: unauthorized
+                      message: Missing or invalid match credential
         '403':
           description: Not authorized
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 forbidden:
                   value:
-                    error: { code: forbidden, message: Not authorized for this attack }
+                    error:
+                      code: forbidden
+                      message: Not authorized for this attack
         '404':
           description: Not found
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 notFound:
                   value:
-                    error: { code: not_found, message: Attack not found }
-
+                    error:
+                      code: not_found
+                      message: Attack not found
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /matches/{match_id}/attacks/{attack_id}/assignment:
     parameters:
-      - $ref: '#/components/parameters/MatchId'
-      - $ref: '#/components/parameters/AttackId'
+    - $ref: '#/components/parameters/MatchId'
+    - $ref: '#/components/parameters/AttackId'
     put:
-      tags: [attacks]
+      tags:
+      - attacks
       summary: Submit index-based dice assignment (pending step)
-      description: >
-        Injective index-to-index pairing; MUST NOT contain die values. Unpaired dice unused.
-        Targets the unit's currently pending staged combat step. Occupied-hex sub-resolutions
-        accept the attacker's assignment; contested pairings accept assignments from both
-        participating sides.
+      description: 'Injective index-to-index pairing; MUST NOT contain die values.
+        Unpaired dice unused. Targets the unit''s currently pending staged combat
+        step. Occupied-hex sub-resolutions accept the attacker''s assignment; contested
+        pairings accept assignments from both participating sides.
+
+        '
       requestBody:
         required: true
         content:
@@ -621,8 +808,10 @@ paths:
               default:
                 value:
                   pairs:
-                    - { attacker_index: 2, defender_index: 1 }
-                    - { attacker_index: 1, defender_index: 0 }
+                  - attacker_index: 2
+                    defender_index: 1
+                  - attacker_index: 1
+                    defender_index: 0
       responses:
         '200':
           description: Assignment recorded
@@ -643,57 +832,78 @@ paths:
                     status: assigned
                     step_status: awaiting_assignment
         '400':
-          description: Invalid assignment (non-injective, unknown index, or contains values)
+          description: Invalid assignment (non-injective, unknown index, or contains
+            values)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 invalid:
-                  value: { error: { code: invalid_assignment, message: Assignment must be injective and index-based only } }
+                  value:
+                    error:
+                      code: invalid_assignment
+                      message: Assignment must be injective and index-based only
         '401':
           description: Missing or invalid credentials
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 unauthorized:
                   value:
-                    error: { code: unauthorized, message: Missing or invalid match credential }
+                    error:
+                      code: unauthorized
+                      message: Missing or invalid match credential
         '403':
           description: Not authorized
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 forbidden:
                   value:
-                    error: { code: forbidden, message: Not authorized for this attack }
+                    error:
+                      code: forbidden
+                      message: Not authorized for this attack
         '404':
           description: Not found
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 notFound:
                   value:
-                    error: { code: not_found, message: Attack not found }
+                    error:
+                      code: not_found
+                      message: Attack not found
         '409':
           description: Turn window closed / attack not assignable
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 windowClosed:
                   value:
-                    error: { code: turn_window_closed, message: Turn window is closed }
-
+                    error:
+                      code: turn_window_closed
+                      message: Turn window is closed
   /matches/{match_id}/spectator-token:
     parameters:
-      - $ref: '#/components/parameters/MatchId'
+    - $ref: '#/components/parameters/MatchId'
     get:
-      tags: [war-room, matches]
+      tags:
+      - war-room
+      - matches
       summary: Get or mint the per-match spectator token (creator only, Policy A)
-      description: Returns the match's spectator token, minting it if none exists. Available from LOBBY through match end. Requires creator's per-match credential. Observer-only; do not share with active participants/bots. Operations are audit-logged.
+      description: Returns the match's spectator token, minting it if none exists.
+        Available from LOBBY through match end. Requires creator's per-match credential.
+        Observer-only; do not share with active participants/bots. Operations are
+        audit-logged.
       responses:
         '200':
           description: Spectator token
@@ -714,33 +924,52 @@ paths:
           description: Missing or invalid credentials
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 unauthorized:
                   value:
-                    error: { code: unauthorized, message: Missing or invalid match credential }
+                    error:
+                      code: unauthorized
+                      message: Missing or invalid match credential
         '403':
           description: Not authorized (creator only)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 notCreator:
                   value:
-                    error: { code: not_creator, message: Only the match creator may manage the spectator token }
+                    error:
+                      code: not_creator
+                      message: Only the match creator may manage the spectator token
         '404':
           description: Not found
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 notFound:
                   value:
-                    error: { code: not_found, message: Match not found }
+                    error:
+                      code: not_found
+                      message: Match not found
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
     post:
-      tags: [war-room, matches]
+      tags:
+      - war-room
+      - matches
       summary: Rotate the per-match spectator token (creator only, Policy A)
-      description: Issues a new spectator token, invalidates the previous token, and returns the new token. Available from LOBBY through match end. Observer-only; do not share with active participants/bots. Operations are audit-logged.
+      description: Issues a new spectator token, invalidates the previous token, and
+        returns the new token. Available from LOBBY through match end. Observer-only;
+        do not share with active participants/bots. Operations are audit-logged.
       requestBody:
         required: false
         content:
@@ -767,55 +996,78 @@ paths:
           description: Missing or invalid credentials
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 unauthorized:
                   value:
-                    error: { code: unauthorized, message: Missing or invalid match credential }
+                    error:
+                      code: unauthorized
+                      message: Missing or invalid match credential
         '403':
           description: Not authorized (creator only)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 notCreator:
                   value:
-                    error: { code: not_creator, message: Only the match creator may manage the spectator token }
+                    error:
+                      code: not_creator
+                      message: Only the match creator may manage the spectator token
         '404':
           description: Not found
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 notFound:
                   value:
-                    error: { code: not_found, message: Match not found }
-
+                    error:
+                      code: not_found
+                      message: Match not found
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /matches/{match_id}/map/window:
     parameters:
-      - $ref: '#/components/parameters/MatchId'
-      - in: query
-        name: q_min
-        required: true
-        schema: { type: integer }
-      - in: query
-        name: q_max
-        required: true
-        schema: { type: integer }
-      - in: query
-        name: r_min
-        required: true
-        schema: { type: integer }
-      - in: query
-        name: r_max
-        required: true
-        schema: { type: integer }
+    - $ref: '#/components/parameters/MatchId'
+    - in: query
+      name: q_min
+      required: true
+      schema:
+        type: integer
+    - in: query
+      name: q_max
+      required: true
+      schema:
+        type: integer
+    - in: query
+      name: r_min
+      required: true
+      schema:
+        type: integer
+    - in: query
+      name: r_max
+      required: true
+      schema:
+        type: integer
     get:
-      tags: [war-room]
+      tags:
+      - war-room
       summary: Fetch a map window (terrain and occupancy, god view)
-      description: Bounding-box slice over axial coords; windows may extend beyond map bounds and responses include only in-bounds hexes. Enforces configurable max in-bounds hexes per request (v1 default 25,000). Clients SHOULD poll >= 30s. Rate-limited 1 req/30s sustained, burst 2 per (spectator token, client IP). Requires a spectator/privileged token (separate from per-match bot credentials).
+      description: Bounding-box slice over axial coords; windows may extend beyond
+        map bounds and responses include only in-bounds hexes. Enforces configurable
+        max in-bounds hexes per request (v1 default 25,000). Clients SHOULD poll >=
+        30s. Rate-limited 1 req/30s sustained, burst 2 per (spectator token, client
+        IP). Requires a spectator/privileged token (separate from per-match bot credentials).
       security:
-        - SpectatorToken: []
+      - SpectatorToken: []
       responses:
         '200':
           description: Map window
@@ -826,84 +1078,123 @@ paths:
               examples:
                 default:
                   value:
-                    window: { q_min: 0, q_max: 2, r_min: 0, r_max: 1 }
+                    window:
+                      q_min: 0
+                      q_max: 2
+                      r_min: 0
+                      r_max: 1
                     hexes:
-                      - hex: { q: 0, r: 0 }
-                        terrain: city
-                        owner_player_id: p_1
-                        capital_player_id: p_1
-                        occupants:
-                          - { player_id: p_1, count: 3, troop_ids: [t_p1_1, t_p1_2, t_p1_3] }
-                        entrenched: false
-                      - hex: { q: 1, r: 0 }
-                        terrain: land
-                        owner_player_id: null
-                        capital_player_id: null
-                        occupants: []
-                        entrenched: false
-                      - hex: { q: 2, r: 1 }
-                        terrain: city
-                        owner_player_id: p_2
-                        capital_player_id: p_2
-                        occupants:
-                          - { player_id: p_2, count: 3, troop_ids: [t_p2_1, t_p2_2, t_p2_3] }
-                        entrenched: false
+                    - hex:
+                        q: 0
+                        r: 0
+                      terrain: city
+                      owner_player_id: p_1
+                      capital_player_id: p_1
+                      occupants:
+                      - player_id: p_1
+                        count: 3
+                        troop_ids:
+                        - t_p1_1
+                        - t_p1_2
+                        - t_p1_3
+                      entrenched: false
+                    - hex:
+                        q: 1
+                        r: 0
+                      terrain: land
+                      owner_player_id: null
+                      capital_player_id: null
+                      occupants: []
+                      entrenched: false
+                    - hex:
+                        q: 2
+                        r: 1
+                      terrain: city
+                      owner_player_id: p_2
+                      capital_player_id: p_2
+                      occupants:
+                      - player_id: p_2
+                        count: 3
+                        troop_ids:
+                        - t_p2_1
+                        - t_p2_2
+                        - t_p2_3
+                      entrenched: false
         '400':
           description: Bad request (invalid bounds or window exceeds max hexes)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 invalidBounds:
                   value:
-                    error: { code: bad_request, message: Invalid window bounds }
+                    error:
+                      code: bad_request
+                      message: Invalid window bounds
                 tooLarge:
                   value:
-                    error: { code: bad_request, message: Requested window exceeds maximum hexes (25000) }
+                    error:
+                      code: bad_request
+                      message: Requested window exceeds maximum hexes (25000)
         '401':
           description: Missing or invalid spectator credentials
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 unauthorized:
                   value:
-                    error: { code: unauthorized, message: Missing or invalid spectator credential }
+                    error:
+                      code: unauthorized
+                      message: Missing or invalid spectator credential
         '403':
           description: Not authorized
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 forbidden:
                   value:
-                    error: { code: forbidden, message: Spectator access denied }
+                    error:
+                      code: forbidden
+                      message: Spectator access denied
         '404':
           description: Not found
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 notFound:
                   value:
-                    error: { code: not_found, message: Match not found }
+                    error:
+                      code: not_found
+                      message: Match not found
         '429':
           description: Rate limited
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 rateLimited:
                   value:
-                    error: { code: rate_limit, message: Spectator map window rate limit exceeded }
-
+                    error:
+                      code: rate_limit
+                      message: Spectator map window rate limit exceeded
   /matches/{match_id}/replay:
     parameters:
-      - $ref: '#/components/parameters/MatchId'
+    - $ref: '#/components/parameters/MatchId'
     get:
-      tags: [matches]
+      tags:
+      - matches
       summary: Get deterministic match replay (public)
-      description: Publicly readable. Available for ACTIVE (snapshot through latest resolved turn) and FINISHED matches. Contains data sufficient to reconstruct every resolved turn deterministically.
+      description: Publicly readable. Available for ACTIVE (snapshot through latest
+        resolved turn) and FINISHED matches. Contains data sufficient to reconstruct
+        every resolved turn deterministically.
       security: []
       responses:
         '200':
@@ -922,38 +1213,62 @@ paths:
                     initial_seed: 12345
                     world_definition_ref: world_def_abc
                     turns:
-                      - turn: 1
-                        seed: 987654321
-                        actions:
-                          - { player_id: p_1, troop_id: t_p1_2, type: move, to: { q: 1, r: 0 } }
-                          - { player_id: p_2, troop_id: t_p2_1, type: defend }
-                        dice_results:
-                          - attack_id: atk_501
-                            attacker_dice: [{ index: 0, value: 6 }]
-                            defender_dice: [{ index: 0, value: 3 }]
-                            pairs: [{ attacker_index: 0, defender_index: 0 }]
-                      - turn: 2
-                        seed: 123456789
-                        actions: []
-                        dice_results: []
+                    - turn: 1
+                      seed: 987654321
+                      actions:
+                      - player_id: p_1
+                        troop_id: t_p1_2
+                        type: move
+                        to:
+                          q: 1
+                          r: 0
+                      - player_id: p_2
+                        troop_id: t_p2_1
+                        type: defend
+                      dice_results:
+                      - attack_id: atk_501
+                        attacker_dice:
+                        - index: 0
+                          value: 6
+                        defender_dice:
+                        - index: 0
+                          value: 3
+                        pairs:
+                        - attacker_index: 0
+                          defender_index: 0
+                    - turn: 2
+                      seed: 123456789
+                      actions: []
+                      dice_results: []
         '404':
           description: Not found
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 notFound:
                   value:
-                    error: { code: not_found, message: Match not found }
-
+                    error:
+                      code: not_found
+                      message: Match not found
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /matches/{match_id}/bots/{bot_id}/stats:
     parameters:
-      - $ref: '#/components/parameters/MatchId'
-      - $ref: '#/components/parameters/BotId'
+    - $ref: '#/components/parameters/MatchId'
+    - $ref: '#/components/parameters/BotId'
     get:
-      tags: [bots, matches]
+      tags:
+      - bots
+      - matches
       summary: Get per-match bot stats (public)
-      description: Publicly readable statistics for a bot in an ACTIVE or FINISHED match.
+      description: Publicly readable statistics for a bot in an ACTIVE or FINISHED
+        match.
       security: []
       responses:
         '200':
@@ -968,26 +1283,45 @@ paths:
                     match_id: m_1001
                     bot_id: bot_7f3a
                     player_id: p_1
-                    actions_per_turn: [3, 2, 4]
-                    time_to_submit_percentiles_ms: { p50: 120, p95: 480, p99: 900 }
+                    actions_per_turn:
+                    - 3
+                    - 2
+                    - 4
+                    time_to_submit_percentiles_ms:
+                      p50: 120
+                      p95: 480
+                      p99: 900
                     timeout_count: 0
-                    combat_outcomes: { attacks_won: 2, attacks_lost: 1, defenses_won: 1, defenses_lost: 0 }
+                    combat_outcomes:
+                      attacks_won: 2
+                      attacks_lost: 1
+                      defenses_won: 1
+                      defenses_lost: 0
                     result: win
         '404':
           description: Not found
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 notFound:
                   value:
-                    error: { code: not_found, message: Match or bot not found }
-
+                    error:
+                      code: not_found
+                      message: Match or bot not found
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /bots/{bot_id}/stats:
     parameters:
-      - $ref: '#/components/parameters/BotId'
+    - $ref: '#/components/parameters/BotId'
     get:
-      tags: [bots]
+      tags:
+      - bots
       summary: Get aggregate bot stats (public)
       description: Publicly readable aggregate statistics across matches for self-improvement/comparison.
       security: []
@@ -1005,18 +1339,32 @@ paths:
                     matches_played: 12
                     win_rate: 0.58
                     per_match_trends:
-                      - { match_id: m_0998, result: loss, actions_per_turn_avg: 2.1, timeout_count: 1 }
-                      - { match_id: m_1001, result: win, actions_per_turn_avg: 3.0, timeout_count: 0 }
+                    - match_id: m_0998
+                      result: loss
+                      actions_per_turn_avg: 2.1
+                      timeout_count: 1
+                    - match_id: m_1001
+                      result: win
+                      actions_per_turn_avg: 3.0
+                      timeout_count: 0
         '404':
           description: Not found
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
               examples:
                 notFound:
                   value:
-                    error: { code: not_found, message: Bot not found }
-
+                    error:
+                      code: not_found
+                      message: Bot not found
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     MatchToken:
@@ -1028,145 +1376,187 @@ components:
       type: http
       scheme: bearer
       bearerFormat: spectator_token
-      description: Privileged spectator/war-room credential for god-view map access (separate from bot credentials).
-
+      description: Privileged spectator/war-room credential for god-view map access
+        (separate from bot credentials).
   parameters:
     MatchId:
       in: path
       name: match_id
       required: true
-      schema: { type: string }
+      schema:
+        type: string
     AttackId:
       in: path
       name: attack_id
       required: true
-      schema: { type: string }
+      schema:
+        type: string
     BotId:
       in: path
       name: bot_id
       required: true
-      schema: { type: string }
-
+      schema:
+        type: string
   responses:
     BadRequest:
       description: Bad request
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     Unauthorized:
       description: Missing or invalid credentials
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     Forbidden:
       description: Not authorized for this resource/action
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     NotFound:
       description: Not found
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
-
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
   schemas:
     ErrorResponse:
       type: object
-      required: [error]
+      required:
+      - error
       properties:
         error:
           type: object
-          required: [code, message]
+          required:
+          - code
+          - message
           properties:
             code:
               type: string
-              description: |
-                Canonical codes: 400 invalid_action|invalid_assignment|bad_request;
-                401 unauthorized; 403 forbidden|cross_match_credential|not_creator;
-                404 not_found; 409 invalid_state|match_not_joinable|turn_window_closed|troop_already_acted;
-                429 rate_limit.
-            message: { type: string }
-            details: { type: object, additionalProperties: true }
-      additionalProperties: false
+              description: 'Canonical codes: 400 invalid_action|invalid_assignment|bad_request;
 
+                401 unauthorized; 403 forbidden|cross_match_credential|not_creator;
+
+                404 not_found; 409 invalid_state|match_not_joinable|turn_window_closed|troop_already_acted;
+
+                429 rate_limit.
+
+                '
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+      additionalProperties: false
     Coord:
       type: object
-      required: [q, r]
+      required:
+      - q
+      - r
       properties:
-        q: { type: integer }
-        r: { type: integer }
+        q:
+          type: integer
+        r:
+          type: integer
       additionalProperties: false
-
     MatchState:
       type: string
-      enum: [LOBBY, ACTIVE, FINISHED, CANCELLED]
-
+      enum:
+      - LOBBY
+      - ACTIVE
+      - FINISHED
+      - CANCELLED
     GameMode:
       type: string
-      enum: [domination]
-      description: "v1 domination only (elimination-based). Future TODO: sudden_death instant capital-capture-win variant."
-
+      enum:
+      - domination
+      description: 'v1 domination only (elimination-based). Future TODO: sudden_death
+        instant capital-capture-win variant.'
     Terrain:
       type: string
-      enum: [land, water, city]
-
-    # --- Bots ---
+      enum:
+      - land
+      - water
+      - city
     BotRegisterRequest:
       type: object
       properties:
-        name: { type: string }
+        name:
+          type: string
       additionalProperties: false
     BotRegistration:
       type: object
-      required: [bot_id, secret]
+      required:
+      - bot_id
+      - secret
       properties:
-        bot_id: { type: string }
-        secret: { type: string }
+        bot_id:
+          type: string
+        secret:
+          type: string
       additionalProperties: false
-
-    # --- Matches ---
     WorldSpec:
-      description: Provide either a generated world spec (seed+params) or a definition/reference. [SUGGESTED shape]
+      description: Provide either a generated world spec (seed+params) or a definition/reference.
+        [SUGGESTED shape]
       oneOf:
-        - type: object
-          required: [seed, generator]
-          properties:
-            seed: { type: integer }
-            generator:
-              type: object
-              properties:
-                size:
-                  type: integer
-                  description: "Map radius R (hexagonal region centered at (0,0), in-bounds: max(|q|,|r|,|q+r|) <= R)."
-                water_ratio: { type: number }
-                player_count: { type: integer }
-              additionalProperties: true
-          additionalProperties: false
-        - type: object
-          required: [definition]
-          properties:
-            definition:
-              type: object
-              description: World definition JSON as produced by generator CLI.
-              additionalProperties: true
-          additionalProperties: false
-        - type: object
-          required: [definition_ref]
-          properties:
-            definition_ref: { type: string }
-          additionalProperties: false
-
+      - type: object
+        required:
+        - seed
+        - generator
+        properties:
+          seed:
+            type: integer
+          generator:
+            type: object
+            properties:
+              size:
+                type: integer
+                description: 'Map radius R (hexagonal region centered at (0,0), in-bounds:
+                  max(|q|,|r|,|q+r|) <= R).'
+              water_ratio:
+                type: number
+              player_count:
+                type: integer
+            additionalProperties: true
+        additionalProperties: false
+      - type: object
+        required:
+        - definition
+        properties:
+          definition:
+            type: object
+            description: World definition JSON as produced by generator CLI.
+            additionalProperties: true
+        additionalProperties: false
+      - type: object
+        required:
+        - definition_ref
+        properties:
+          definition_ref:
+            type: string
+        additionalProperties: false
     CreateMatchRequest:
       type: object
-      required: [world, player_count, mode, turn_length_seconds]
+      required:
+      - world
+      - player_count
+      - mode
+      - turn_length_seconds
       properties:
-        world: { $ref: '#/components/schemas/WorldSpec' }
+        world:
+          $ref: '#/components/schemas/WorldSpec'
         player_count:
           type: integer
           minimum: 2
           maximum: 4
-          description: "Number of player slots/capital capacity in the match (v1: 2-4). May start with >=2 joined players; unfilled-slot capitals revert at start."
-        mode: { $ref: '#/components/schemas/GameMode' }
+          description: 'Number of player slots/capital capacity in the match (v1:
+            2-4). May start with >=2 joined players; unfilled-slot capitals revert
+            at start.'
+        mode:
+          $ref: '#/components/schemas/GameMode'
         turn_length_seconds:
           type: integer
           minimum: 1
@@ -1175,280 +1565,411 @@ components:
           type: integer
           minimum: 3
           default: 3
-          description: "Initial troops per joined player, all placed at their bound capital. Max = max(3, min(floor(total_in_bounds_hexes / 1000), 500)) where total_in_bounds_hexes = 3R(R+1)+1."
+          description: Initial troops per joined player, all placed at their bound
+            capital. Max = max(3, min(floor(total_in_bounds_hexes / 1000), 500)) where
+            total_in_bounds_hexes = 3R(R+1)+1.
       additionalProperties: false
-
     Credentials:
       type: object
-      required: [match_token, player_id, slot]
+      required:
+      - match_token
+      - player_id
+      - slot
       properties:
-        match_token: { type: string }
-        player_id: { type: string }
-        slot: { type: integer }
+        match_token:
+          type: string
+        player_id:
+          type: string
+        slot:
+          type: integer
       additionalProperties: false
-
     SpectatorTokenResponse:
       type: object
-      required: [match_id, spectator_token]
+      required:
+      - match_id
+      - spectator_token
       properties:
-        match_id: { type: string }
+        match_id:
+          type: string
         spectator_token:
           type: string
-          description: Per-match spectator token (SpectatorToken bearer) for god-view map access; scoped to match_id and invalid for bot/mutating endpoints.
+          description: Per-match spectator token (SpectatorToken bearer) for god-view
+            map access; scoped to match_id and invalid for bot/mutating endpoints.
       additionalProperties: false
-
     RosterEntry:
       type: object
-      required: [slot, player_id]
+      required:
+      - slot
+      - player_id
       properties:
-        slot: { type: integer }
-        bot_id: { type: string }
-        player_id: { type: string }
+        slot:
+          type: integer
+        bot_id:
+          type: string
+        player_id:
+          type: string
         role:
           type: string
-          enum: [creator, player]
+          enum:
+          - creator
+          - player
       additionalProperties: false
-
     Match:
       type: object
-      required: [match_id, state, mode, turn_length_seconds, player_count, roster, available_slots]
+      required:
+      - match_id
+      - state
+      - mode
+      - turn_length_seconds
+      - player_count
+      - roster
+      - available_slots
       properties:
-        match_id: { type: string }
-        state: { $ref: '#/components/schemas/MatchState' }
-        mode: { $ref: '#/components/schemas/GameMode' }
-        turn_length_seconds: { type: integer }
+        match_id:
+          type: string
+        state:
+          $ref: '#/components/schemas/MatchState'
+        mode:
+          $ref: '#/components/schemas/GameMode'
+        turn_length_seconds:
+          type: integer
         starting_troops_per_player:
           type: integer
-          description: "Initial troops per joined player at match start (default 3)."
+          description: Initial troops per joined player at match start (default 3).
         player_count:
           type: integer
-          description: "Slot/capital capacity (v1: 2-4)."
+          description: 'Slot/capital capacity (v1: 2-4).'
         effective_player_count:
           type: integer
-          description: "Joined/effective player count (equals roster size once ACTIVE; may be less than player_count if started partially)."
+          description: Joined/effective player count (equals roster size once ACTIVE;
+            may be less than player_count if started partially).
         roster:
           type: array
-          items: { $ref: '#/components/schemas/RosterEntry' }
-        available_slots: { type: integer }
-        turn: { type: integer }
-        turn_deadline: { type: string, format: date-time }
+          items:
+            $ref: '#/components/schemas/RosterEntry'
+        available_slots:
+          type: integer
+        turn:
+          type: integer
+        turn_deadline:
+          type: string
+          format: date-time
         winner_player_id:
-          type: ['string', 'null']
+          type:
+          - string
+          - 'null'
           description: Null for draw/unfinished/cancelled as applicable.
         result:
           type: string
-          enum: [win, draw, cancelled, in_progress]
-        created_at: { type: string, format: date-time }
-        expires_at: { type: string, format: date-time }
+          enum:
+          - win
+          - draw
+          - cancelled
+          - in_progress
+        end_reason:
+          type:
+          - string
+          - 'null'
+          description: Why the match ended (e.g. normal, no_progress_tiebreaker, cancelled).
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
       additionalProperties: true
-
     CreateMatchResponse:
       allOf:
-        - $ref: '#/components/schemas/Match'
-        - type: object
-          required: [credentials]
-          properties:
-            credentials: { $ref: '#/components/schemas/Credentials' }
-
+      - $ref: '#/components/schemas/Match'
+      - type: object
+        required:
+        - credentials
+        properties:
+          credentials:
+            $ref: '#/components/schemas/Credentials'
     JoinMatchRequest:
       type: object
-      required: [bot_id, secret]
+      required:
+      - bot_id
+      - secret
       properties:
-        bot_id: { type: string }
-        secret: { type: string }
+        bot_id:
+          type: string
+        secret:
+          type: string
       additionalProperties: false
-
     JoinMatchResponse:
       type: object
-      required: [match_id, player_id, slot, credentials]
+      required:
+      - match_id
+      - player_id
+      - slot
+      - credentials
       properties:
-        match_id: { type: string }
-        player_id: { type: string }
-        slot: { type: integer }
-        credentials: { $ref: '#/components/schemas/Credentials' }
+        match_id:
+          type: string
+        player_id:
+          type: string
+        slot:
+          type: integer
+        credentials:
+          $ref: '#/components/schemas/Credentials'
       additionalProperties: false
-
     StartMatchResponse:
       type: object
-      required: [match_id, state, turn]
+      required:
+      - match_id
+      - state
+      - turn
       properties:
-        match_id: { type: string }
-        state: { $ref: '#/components/schemas/MatchState' }
-        turn: { type: integer }
-        turn_deadline: { type: string, format: date-time }
+        match_id:
+          type: string
+        state:
+          $ref: '#/components/schemas/MatchState'
+        turn:
+          type: integer
+        turn_deadline:
+          type: string
+          format: date-time
         effective_player_count:
           type: integer
-          description: Number of joined players at start (may be less than player_count when started partially).
+          description: Number of joined players at start (may be less than player_count
+            when started partially).
         roster:
           type: array
-          items: { $ref: '#/components/schemas/RosterEntry' }
+          items:
+            $ref: '#/components/schemas/RosterEntry'
           description: Frozen roster of effective players in deterministic slot order.
       additionalProperties: false
-
     MatchListResponse:
       type: object
-      required: [matches]
+      required:
+      - matches
       properties:
         matches:
           type: array
-          items: { $ref: '#/components/schemas/Match' }
+          items:
+            $ref: '#/components/schemas/Match'
       additionalProperties: false
-
-    # --- State / Map ---
     Troop:
       type: object
-      required: [troop_id, hex]
+      required:
+      - troop_id
+      - hex
       properties:
         troop_id:
           type: string
           description: Stable unique id for the troop's lifetime in the match.
-        hex: { $ref: '#/components/schemas/Coord' }
+        hex:
+          $ref: '#/components/schemas/Coord'
       additionalProperties: false
-
     Occupant:
       type: object
-      required: [player_id, count]
+      required:
+      - player_id
+      - count
       properties:
-        player_id: { type: string }
-        count: { type: integer, minimum: 0 }
+        player_id:
+          type: string
+        count:
+          type: integer
+          minimum: 0
         troop_ids:
           type: array
-          items: { type: string }
-          description: Troop-level IDs when visible to the requester (own/targetable detail in player state; full detail in god-view map window). Enemy troop_ids are not exposed in player-scoped state.
+          items:
+            type: string
+          description: Troop-level IDs when visible to the requester (own/targetable
+            detail in player state; full detail in god-view map window). Enemy troop_ids
+            are not exposed in player-scoped state.
       additionalProperties: false
-
     VisibleHex:
       type: object
-      required: [hex, terrain]
+      required:
+      - hex
+      - terrain
       properties:
-        hex: { $ref: '#/components/schemas/Coord' }
-        terrain: { $ref: '#/components/schemas/Terrain' }
+        hex:
+          $ref: '#/components/schemas/Coord'
+        terrain:
+          $ref: '#/components/schemas/Terrain'
         owner_player_id:
-          type: ['string', 'null']
+          type:
+          - string
+          - 'null'
         capital_player_id:
-          type: ['string', 'null']
-          description: Player whose current designated capital this hex is, or null if not a designated capital.
+          type:
+          - string
+          - 'null'
+          description: Player whose current designated capital this hex is, or null
+            if not a designated capital.
         occupants:
           type: array
-          items: { $ref: '#/components/schemas/Occupant' }
+          items:
+            $ref: '#/components/schemas/Occupant'
         entrenched:
           type: boolean
-          description: True if the hex is entrenched for its controlling player (defense die +1, capped at 6).
+          description: True if the hex is entrenched for its controlling player (defense
+            die +1, capped at 6).
       additionalProperties: false
-      description: A hex visible to the requesting player. Unseen hexes are omitted from responses.
-
+      description: A hex visible to the requesting player. Unseen hexes are omitted
+        from responses.
     TurnState:
       type: object
-      required: [match_id, turn, player_id, troops, visible_hexes]
+      required:
+      - match_id
+      - turn
+      - player_id
+      - troops
+      - visible_hexes
       properties:
-        match_id: { type: string }
-        turn: { type: integer }
-        turn_deadline: { type: string, format: date-time }
-        player_id: { type: string }
+        match_id:
+          type: string
+        turn:
+          type: integer
+        turn_deadline:
+          type: string
+          format: date-time
+        player_id:
+          type: string
         troops:
           type: array
-          items: { $ref: '#/components/schemas/Troop' }
+          items:
+            $ref: '#/components/schemas/Troop'
         visible_hexes:
           type: array
-          items: { $ref: '#/components/schemas/VisibleHex' }
+          items:
+            $ref: '#/components/schemas/VisibleHex'
           description: Only hexes visible to the player (unseen hexes omitted).
         last_turn_seed:
-          description: RNG seed disclosed for the previous resolved turn (audit/determinism); null before first resolution.
-          type: ['integer', 'string', 'null']
+          description: RNG seed disclosed for the previous resolved turn (audit/determinism);
+            null before first resolution.
+          type:
+          - integer
+          - string
+          - 'null'
       additionalProperties: false
-
     MapHex:
       type: object
-      required: [hex, terrain]
+      required:
+      - hex
+      - terrain
       properties:
-        hex: { $ref: '#/components/schemas/Coord' }
-        terrain: { $ref: '#/components/schemas/Terrain' }
+        hex:
+          $ref: '#/components/schemas/Coord'
+        terrain:
+          $ref: '#/components/schemas/Terrain'
         owner_player_id:
-          type: ['string', 'null']
+          type:
+          - string
+          - 'null'
         capital_player_id:
-          type: ['string', 'null']
-          description: Player whose current designated capital this hex is, or null if not a designated capital.
+          type:
+          - string
+          - 'null'
+          description: Player whose current designated capital this hex is, or null
+            if not a designated capital.
         occupants:
           type: array
-          items: { $ref: '#/components/schemas/Occupant' }
+          items:
+            $ref: '#/components/schemas/Occupant'
         entrenched:
           type: boolean
-          description: True if the hex is entrenched for its controlling player (defense die +1, capped at 6).
+          description: True if the hex is entrenched for its controlling player (defense
+            die +1, capped at 6).
       additionalProperties: false
-      description: God-view hex detail for war-room spectators (full occupant detail, including troop_ids).
-
+      description: God-view hex detail for war-room spectators (full occupant detail,
+        including troop_ids).
     MapWindowResponse:
       type: object
-      required: [window, hexes]
+      required:
+      - window
+      - hexes
       properties:
         window:
           type: object
-          required: [q_min, q_max, r_min, r_max]
+          required:
+          - q_min
+          - q_max
+          - r_min
+          - r_max
           properties:
-            q_min: { type: integer }
-            q_max: { type: integer }
-            r_min: { type: integer }
-            r_max: { type: integer }
+            q_min:
+              type: integer
+            q_max:
+              type: integer
+            r_min:
+              type: integer
+            r_max:
+              type: integer
           additionalProperties: false
         hexes:
           type: array
-          items: { $ref: '#/components/schemas/MapHex' }
+          items:
+            $ref: '#/components/schemas/MapHex'
       additionalProperties: false
-
-    # --- Actions ---
     ActionBase:
       type: object
-      required: [type, troop_id]
+      required:
+      - type
+      - troop_id
       properties:
         type:
           type: string
-          enum: [look, move, defend, retreat]
-        troop_id: { type: string }
+          enum:
+          - look
+          - move
+          - defend
+          - retreat
+        troop_id:
+          type: string
       discriminator:
         propertyName: type
-
     LookAction:
       allOf:
-        - $ref: '#/components/schemas/ActionBase'
-        - type: object
-          properties:
-            type: { const: look }
-          additionalProperties: false
-
+      - $ref: '#/components/schemas/ActionBase'
+      - type: object
+        properties:
+          type:
+            const: look
+        additionalProperties: false
     MoveAction:
       allOf:
-        - $ref: '#/components/schemas/ActionBase'
-        - type: object
-          required: [to]
-          properties:
-            type: { const: move }
-            to: { $ref: '#/components/schemas/Coord' }
-          additionalProperties: false
-
+      - $ref: '#/components/schemas/ActionBase'
+      - type: object
+        required:
+        - to
+        properties:
+          type:
+            const: move
+          to:
+            $ref: '#/components/schemas/Coord'
+        additionalProperties: false
     DefendAction:
       allOf:
-        - $ref: '#/components/schemas/ActionBase'
-        - type: object
-          properties:
-            type: { const: defend }
-          additionalProperties: false
-
+      - $ref: '#/components/schemas/ActionBase'
+      - type: object
+        properties:
+          type:
+            const: defend
+        additionalProperties: false
     RetreatAction:
       allOf:
-        - $ref: '#/components/schemas/ActionBase'
-        - type: object
-          required: [to]
-          properties:
-            type: { const: retreat }
-            to: { $ref: '#/components/schemas/Coord' }
-          additionalProperties: false
-
+      - $ref: '#/components/schemas/ActionBase'
+      - type: object
+        required:
+        - to
+        properties:
+          type:
+            const: retreat
+          to:
+            $ref: '#/components/schemas/Coord'
+        additionalProperties: false
     TroopAction:
       oneOf:
-        - $ref: '#/components/schemas/LookAction'
-        - $ref: '#/components/schemas/MoveAction'
-        - $ref: '#/components/schemas/DefendAction'
-        - $ref: '#/components/schemas/RetreatAction'
+      - $ref: '#/components/schemas/LookAction'
+      - $ref: '#/components/schemas/MoveAction'
+      - $ref: '#/components/schemas/DefendAction'
+      - $ref: '#/components/schemas/RetreatAction'
       discriminator:
         propertyName: type
         mapping:
@@ -1456,103 +1977,146 @@ components:
           move: '#/components/schemas/MoveAction'
           defend: '#/components/schemas/DefendAction'
           retreat: '#/components/schemas/RetreatAction'
-
     SubmitActionsRequest:
       type: object
       properties:
         actions:
           type: array
-          items: { $ref: '#/components/schemas/TroopAction' }
+          items:
+            $ref: '#/components/schemas/TroopAction'
           default: []
         pass:
           type: boolean
           default: false
-          description: Declare no further actions this turn (does not consume a troop action).
+          description: Declare no further actions this turn (does not consume a troop
+            action).
       additionalProperties: false
-
     ActionResult:
       type: object
-      required: [troop_id, type]
+      required:
+      - troop_id
+      - type
       properties:
-        troop_id: { type: string }
-        type: { type: string }
-        code: { type: string }
-        message: { type: string }
+        troop_id:
+          type: string
+        type:
+          type: string
+        code:
+          type: string
+        message:
+          type: string
       additionalProperties: false
-
     SubmitActionsResponse:
       type: object
-      required: [turn, accepted, rejected, passed]
+      required:
+      - turn
+      - accepted
+      - rejected
+      - passed
       properties:
-        turn: { type: integer }
+        turn:
+          type: integer
         accepted:
           type: array
-          items: { $ref: '#/components/schemas/ActionResult' }
+          items:
+            $ref: '#/components/schemas/ActionResult'
         rejected:
           type: array
-          items: { $ref: '#/components/schemas/ActionResult' }
-        passed: { type: boolean }
+          items:
+            $ref: '#/components/schemas/ActionResult'
+        passed:
+          type: boolean
       additionalProperties: false
-
-    # --- Attacks / Dice ---
     AttackUnit:
       type: object
-      required: [attack_id, kind, attacker_player_id, target_hex, status]
+      required:
+      - attack_id
+      - kind
+      - attacker_player_id
+      - target_hex
+      - status
       properties:
-        attack_id: { type: string }
+        attack_id:
+          type: string
         kind:
           type: string
-          enum: [occupied, contested_entry]
-          description: Occupied-hex attack unit or contested-entry contest participant view.
-        attacker_player_id: { type: string }
-        target_hex: { $ref: '#/components/schemas/Coord' }
+          enum:
+          - occupied
+          - contested_entry
+          description: Occupied-hex attack unit or contested-entry contest participant
+            view.
+        attacker_player_id:
+          type: string
+        target_hex:
+          $ref: '#/components/schemas/Coord'
         attacking_troop_ids:
           type: array
-          items: { type: string }
+          items:
+            type: string
         status:
           type: string
-          enum: [awaiting_assignment, resolved, repelled]
-          description: Unit lifecycle — awaiting its pending step's assignment, resolved, or repelled.
+          enum:
+          - awaiting_assignment
+          - resolved
+          - repelled
+          description: Unit lifecycle — awaiting its pending step's assignment, resolved,
+            or repelled.
         contest_id:
           type: string
-          description: Staged contest the unit participates in (occupied or contested entry).
+          description: Staged contest the unit participates in (occupied or contested
+            entry).
         step_index:
           type: integer
           minimum: 0
-          description: Pending staged combat step index (contested pairing or occupied sub-resolution), when applicable.
+          description: Pending staged combat step index (contested pairing or occupied
+            sub-resolution), when applicable.
         step_status:
           type: string
-          enum: [awaiting_assignment, resolved, repelled, forfeited]
+          enum:
+          - awaiting_assignment
+          - resolved
+          - repelled
+          - forfeited
           description: Status of the pending step, when applicable.
       additionalProperties: false
-
     AttackListResponse:
       type: object
-      required: [turn, attacks]
+      required:
+      - turn
+      - attacks
       properties:
-        turn: { type: integer }
+        turn:
+          type: integer
         attacks:
           type: array
-          items: { $ref: '#/components/schemas/AttackUnit' }
+          items:
+            $ref: '#/components/schemas/AttackUnit'
       additionalProperties: false
-
     IndexedDie:
       type: object
-      required: [index, value]
+      required:
+      - index
+      - value
       properties:
-        index: { type: integer, minimum: 0 }
+        index:
+          type: integer
+          minimum: 0
         value:
           type: integer
           minimum: 1
           maximum: 6
-          description: Server-rolled value (returned by server; clients MUST NOT submit values).
+          description: Server-rolled value (returned by server; clients MUST NOT submit
+            values).
       additionalProperties: false
-
     DiceState:
       type: object
-      required: [attack_id, attacker_dice, defender_dice]
+      required:
+      - attack_id
+      - attacker_dice
+      - defender_dice
       properties:
-        attack_id: { type: string }
+        attack_id:
+          type: string
         contest_id:
           type: string
           description: Present for contested-entry steps — the shared contest identifier.
@@ -1562,151 +2126,225 @@ components:
           description: Pending staged combat step the dice belong to, when applicable.
         attacker_dice:
           type: array
-          items: { $ref: '#/components/schemas/IndexedDie' }
+          items:
+            $ref: '#/components/schemas/IndexedDie'
         defender_dice:
           type: array
-          items: { $ref: '#/components/schemas/IndexedDie' }
+          items:
+            $ref: '#/components/schemas/IndexedDie'
       additionalProperties: false
-
     IndexPair:
       type: object
-      required: [attacker_index, defender_index]
+      required:
+      - attacker_index
+      - defender_index
       properties:
-        attacker_index: { type: integer, minimum: 0 }
-        defender_index: { type: integer, minimum: 0 }
+        attacker_index:
+          type: integer
+          minimum: 0
+        defender_index:
+          type: integer
+          minimum: 0
       additionalProperties: false
-
     AssignmentRequest:
       type: object
-      required: [pairs]
+      required:
+      - pairs
       properties:
         pairs:
           type: array
-          items: { $ref: '#/components/schemas/IndexPair' }
+          items:
+            $ref: '#/components/schemas/IndexPair'
       additionalProperties: false
-      description: >
-        Indices only; injective mapping. Submissions containing die values are invalid.
-        Applies to the unit's currently pending staged combat step; contested pairings
-        accept one submission per participating side.
+      description: 'Indices only; injective mapping. Submissions containing die values
+        are invalid. Applies to the unit''s currently pending staged combat step;
+        contested pairings accept one submission per participating side.
 
+        '
     AssignmentResponse:
       type: object
-      required: [attack_id, status, step_status]
+      required:
+      - attack_id
+      - status
+      - step_status
       properties:
-        attack_id: { type: string }
+        attack_id:
+          type: string
         status:
           type: string
-          enum: [assigned]
+          enum:
+          - assigned
         step_status:
           type: string
-          enum: [awaiting_assignment, resolved, repelled, forfeited]
-          description: >
-            State of the step after the submission: still awaiting other sides'
-            assignments, or the applied outcome of the now-resolved step.
-      additionalProperties: false
+          enum:
+          - awaiting_assignment
+          - resolved
+          - repelled
+          - forfeited
+          description: 'State of the step after the submission: still awaiting other
+            sides'' assignments, or the applied outcome of the now-resolved step.
 
-    # --- Replay & Stats (public) ---
+            '
+      additionalProperties: false
     ReplayAction:
       type: object
-      description: Recorded action/intent for a turn (shape may include player_id, troop_id, type, targets, and outcome metadata).
+      description: Recorded action/intent for a turn (shape may include player_id,
+        troop_id, type, targets, and outcome metadata).
       additionalProperties: true
-
     ReplayDiceResult:
       type: object
-      description: Recorded dice/combat resolution for a turn (attack/dice indices, values, pairings, outcomes as applicable).
+      description: Recorded dice/combat resolution for a turn (attack/dice indices,
+        values, pairings, outcomes as applicable).
       additionalProperties: true
-
     TurnReplay:
       type: object
-      required: [turn, seed, actions, dice_results]
+      required:
+      - turn
+      - seed
+      - actions
+      - dice_results
       properties:
-        turn: { type: integer }
+        turn:
+          type: integer
         seed:
           description: Per-turn RNG seed.
-          type: ['integer', 'string']
+          type:
+          - integer
+          - string
         actions:
           type: array
-          items: { $ref: '#/components/schemas/ReplayAction' }
+          items:
+            $ref: '#/components/schemas/ReplayAction'
         dice_results:
           type: array
-          items: { $ref: '#/components/schemas/ReplayDiceResult' }
+          items:
+            $ref: '#/components/schemas/ReplayDiceResult'
       additionalProperties: false
-
     ReplayResponse:
       type: object
-      required: [match_id, state, result, initial_seed, world_definition_ref, turns]
+      required:
+      - match_id
+      - state
+      - result
+      - initial_seed
+      - world_definition_ref
+      - turns
       properties:
-        match_id: { type: string }
-        state: { $ref: '#/components/schemas/MatchState' }
+        match_id:
+          type: string
+        state:
+          $ref: '#/components/schemas/MatchState'
         result:
           type: string
-          enum: [win, draw, cancelled, in_progress]
+          enum:
+          - win
+          - draw
+          - cancelled
+          - in_progress
+        end_reason:
+          type:
+          - string
+          - 'null'
         winner_player_id:
-          type: ['string', 'null']
+          type:
+          - string
+          - 'null'
         initial_seed:
           description: Initial match/RNG seed.
-          type: ['integer', 'string']
+          type:
+          - integer
+          - string
         world_definition_ref:
           type: string
           description: Reference to the world definition used by the match.
         turns:
           type: array
-          items: { $ref: '#/components/schemas/TurnReplay' }
-          description: Resolved turns in order (ACTIVE replays include turns resolved so far).
+          items:
+            $ref: '#/components/schemas/TurnReplay'
+          description: Resolved turns in order (ACTIVE replays include turns resolved
+            so far).
       additionalProperties: false
-
     TimeToSubmitPercentiles:
       type: object
       properties:
-        p50: { type: number }
-        p95: { type: number }
-        p99: { type: number }
+        p50:
+          type: number
+        p95:
+          type: number
+        p99:
+          type: number
       additionalProperties: true
-
     CombatOutcomes:
       type: object
       properties:
-        attacks_won: { type: integer }
-        attacks_lost: { type: integer }
-        defenses_won: { type: integer }
-        defenses_lost: { type: integer }
+        attacks_won:
+          type: integer
+        attacks_lost:
+          type: integer
+        defenses_won:
+          type: integer
+        defenses_lost:
+          type: integer
       additionalProperties: true
-
     MatchBotStats:
       type: object
-      required: [match_id, bot_id, actions_per_turn, time_to_submit_percentiles_ms, timeout_count, combat_outcomes, result]
+      required:
+      - match_id
+      - bot_id
+      - actions_per_turn
+      - time_to_submit_percentiles_ms
+      - timeout_count
+      - combat_outcomes
+      - result
       properties:
-        match_id: { type: string }
-        bot_id: { type: string }
-        player_id: { type: string }
+        match_id:
+          type: string
+        bot_id:
+          type: string
+        player_id:
+          type: string
         actions_per_turn:
           type: array
-          items: { type: integer }
-        time_to_submit_percentiles_ms: { $ref: '#/components/schemas/TimeToSubmitPercentiles' }
-        timeout_count: { type: integer }
-        combat_outcomes: { $ref: '#/components/schemas/CombatOutcomes' }
+          items:
+            type: integer
+        time_to_submit_percentiles_ms:
+          $ref: '#/components/schemas/TimeToSubmitPercentiles'
+        timeout_count:
+          type: integer
+        combat_outcomes:
+          $ref: '#/components/schemas/CombatOutcomes'
         result:
           type: string
           description: Match result for this bot (e.g. win, loss, draw, in_progress).
       additionalProperties: false
-
     AggregateBotMatchTrend:
       type: object
       properties:
-        match_id: { type: string }
-        result: { type: string }
-        actions_per_turn_avg: { type: number }
-        timeout_count: { type: integer }
+        match_id:
+          type: string
+        result:
+          type: string
+        actions_per_turn_avg:
+          type: number
+        timeout_count:
+          type: integer
       additionalProperties: true
-
     AggregateBotStats:
       type: object
-      required: [bot_id, matches_played, win_rate, per_match_trends]
+      required:
+      - bot_id
+      - matches_played
+      - win_rate
+      - per_match_trends
       properties:
-        bot_id: { type: string }
-        matches_played: { type: integer }
-        win_rate: { type: number }
+        bot_id:
+          type: string
+        matches_played:
+          type: integer
+        win_rate:
+          type: number
         per_match_trends:
           type: array
-          items: { $ref: '#/components/schemas/AggregateBotMatchTrend' }
+          items:
+            $ref: '#/components/schemas/AggregateBotMatchTrend'
       additionalProperties: false

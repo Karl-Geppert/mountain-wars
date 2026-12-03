@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 from typing import Any
-from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter, Depends, Header
 
-from mountain_wars.api.deps import db_conn
+from mountain_wars.api.deps import db_conn, parse_match_id
 from mountain_wars.services import combat as combat_svc
 from mountain_wars.services import matches as match_svc
 from mountain_wars.services.matches import ServiceError
@@ -27,10 +26,11 @@ def _bearer_token(authorization: str | None) -> str:
 
 @router.get("/matches/{match_id}/attacks")
 def list_attacks(
-    match_id: UUID,
+    match_id: str,
     authorization: str | None = Header(default=None),
     conn: psycopg.Connection = Depends(db_conn),
 ) -> dict:
+    match_id = parse_match_id(match_id)
     token = _bearer_token(authorization)
     auth = match_svc.authenticate_match_token(conn, match_id, token)
     # ensure turn state up to date
@@ -44,11 +44,12 @@ def list_attacks(
 
 @router.get("/matches/{match_id}/attacks/{attack_id}/dice")
 def get_attack_dice(
-    match_id: UUID,
+    match_id: str,
     attack_id: str,
     authorization: str | None = Header(default=None),
     conn: psycopg.Connection = Depends(db_conn),
 ) -> dict:
+    match_id = parse_match_id(match_id)
     token = _bearer_token(authorization)
     auth = match_svc.authenticate_match_token(conn, match_id, token)
     return combat_svc.get_dice_state(conn, match_id=match_id, attack_id=attack_id, slot=auth.slot)
@@ -56,12 +57,13 @@ def get_attack_dice(
 
 @router.put("/matches/{match_id}/attacks/{attack_id}/assignment")
 def submit_attack_assignment(
-    match_id: UUID,
+    match_id: str,
     attack_id: str,
     payload: dict[str, Any],
     authorization: str | None = Header(default=None),
     conn: psycopg.Connection = Depends(db_conn),
 ) -> dict:
+    match_id = parse_match_id(match_id)
     token = _bearer_token(authorization)
     auth = match_svc.authenticate_match_token(conn, match_id, token)
     pairs = payload.get("pairs") or []

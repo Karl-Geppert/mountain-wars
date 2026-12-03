@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mountain Wars War Room</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; background: #111; color: #eee; }
+    #bar { display: flex; gap: 8px; padding: 8px; align-items: center; background: #1b1b1b; position: sticky; top: 0; }
+    input, button { padding: 6px 8px; }
+    #status { margin-left: auto; font-size: 12px; color: #bbb; }
+    #wrap { position: relative; height: calc(100vh - 48px); }
+    canvas { width: 100%; height: 100%; display: block; background: #0b0f14; cursor: grab; }
+    canvas.drag { cursor: grabbing; }
+    #legend { position: absolute; right: 8px; bottom: 8px; background: rgba(0,0,0,.55); padding: 8px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <label>Match <input id="matchId" size="36" placeholder="match uuid" /></label>
+    <label>Spectator token <input id="token" size="24" placeholder="stok_..." /></label>
+    <button id="start">Start</button>
+    <button id="refresh">Refresh now</button>
+    <span id="status">Idle</span>
+  </div>
+  <div id="wrap">
+    <canvas id="c"></canvas>
+    <div id="legend">Drag to pan, wheel to zoom. Polls /map/window every 30s.</div>
+  </div>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status');
+let timer = null;
+let matchId = '';
+let token = '';
+let hexes = [];
+let cam = { x: 0, y: 0, z: 8 };
+let drag = null;
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.floor(canvas.clientWidth * dpr);
+  canvas.height = Math.floor(canvas.clientHeight * dpr);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  draw();
+}
+window.addEventListener('resize', resize);
+
+function axialToPixel(q, r, size) {
+  const x = size * (Math.sqrt(3) * q + Math.sqrt(3)/2 * r);
+  const y = size * (3/2 * r);
+  return {x, y};
+}
+function pixelToAxial(x, y, size) {
+  const q = (Math.sqrt(3)/3 * x - 1/3 * y) / size;
+  const r = (2/3 * y) / size;
+  return hexRound(q, r);
+}
+function hexRound(q, r) {
+  let x=q, z=r, y=-x-z;
+  let rx=Math.round(x), ry=Math.round(y), rz=Math.round(z);
+  const xDiff=Math.abs(rx-x), yDiff=Math.abs(ry-y), zDiff=Math.abs(rz-z);
+  if (xDiff>yDiff && xDiff>zDiff) rx=-ry-rz;
+  else if (yDiff>zDiff) ry=-rx-rz;
+  else rz=-rx-ry;
+  return {q: rx, r: rz};
+}
+
+function colorFor(hex) {
+  if (hex.terrain === 'water') return hex.owner_player_id ? '#245' : '#123';
+  const owner = hex.owner_player_id;
+  if (!owner) return hex.terrain === 'city' ? '#555' : '#3a3a3a';
+  const palette = ['#4c8bf5','#e05a5a','#59b36a','#d9a441','#9b6dff','#44c2c9'];
+  let n = 0; for (let i=0;i<owner.length;i++) n = (n*31 + owner.charCodeAt(i))>>>0;
+  return palette[n % palette.length];
+}
+
+function viewBounds() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  const size = cam.z;
+  const corners = [[0,0],[w,0],[0,h],[w,h]].map(([px,py]) => {
+    const x = (px - w/2 - cam.x) / 1;
+    const y = (py - h/2 - cam.y) / 1;
+    return pixelToAxial(x, y, size);
+  });
+  const qs = corners.map(c=>c.q), rs = corners.map(c=>c.r);
+  const pad = 2;
+  return { q_min: Math.min(...qs)-pad, q_max: Math.max(...qs)+pad, r_min: Math.min(...rs)-pad, r_max: Math.max(...rs)+pad };
+}
+
+function tileBounds(b, maxCells) {
+  const qSpan = b.q_max - b.q_min + 1;
+  const rSpan = b.r_max - b.r_min + 1;
+  if (qSpan * rSpan <= maxCells) return [b];
+  // split into roughly square tiles under maxCells
+  const tileSide = Math.max(1, Math.floor(Math.sqrt(maxCells)));
+  const tiles = [];
+  for (let q = b.q_min; q <= b.q_max; q += tileSide) {
+    for (let r = b.r_min; r <= b.r_max; r += tileSide) {
+      tiles.push({
+        q_min: q, q_max: Math.min(b.q_max, q + tileSide - 1),
+        r_min: r, r_max: Math.min(b.r_max, r + tileSide - 1),
+      });
+    }
+  }
+  return tiles;
+}
+
+let tileCursor = 0;
+let lastViewKey = '';
+async function fetchWindow() {
+  if (!matchId || !token) return;
+  const b = viewBounds();
+  const key = `${b.q_min},${b.q_max},${b.r_min},${b.r_max}`;
+  if (key !== lastViewKey) { lastViewKey = key; tileCursor = 0; hexes = []; }
+  const tiles = tileBounds(b, 25000);
+  // Respect rate limit (1/30s sustained, burst 2): fetch up to 2 tiles per poll.
+  const batch = tiles.slice(tileCursor, tileCursor + 2);
+  if (batch.length === 0) { statusEl.textContent = `Up to date (${hexes.length} hexes, ${tiles.length}/${tiles.length} tiles)`; return; }
+  statusEl.textContent = `Fetching tiles ${tileCursor+1}-${tileCursor+batch.length}/${tiles.length}...`;
+  try {
+    const seen = new Set(hexes.map(h => `${h.hex.q},${h.hex.r}`));
+    for (const t of batch) {
+      const url = `/matches/${encodeURIComponent(matchId)}/map/window?q_min=${t.q_min}&q_max=${t.q_max}&r_min=${t.r_min}&r_max=${t.r_max}`;
+      const res = await fetch(url, { headers: { 'Authorization': `Bearer ${token}` } });
+      if (!res.ok) { statusEl.textContent = `Error ${res.status}`; return; }
+      const data = await res.json();
+      for (const h of (data.hexes || [])) {
+        const k = `${h.hex.q},${h.hex.r}`;
+        if (!seen.has(k)) { seen.add(k); hexes.push(h); }
+      }
+    }
+    tileCursor += batch.length;
+    statusEl.textContent = `Updated ${new Date().toLocaleTimeString()} (${hexes.length} hexes, ${Math.min(tileCursor,tiles.length)}/${tiles.length} tiles)`;
+    draw();
+  } catch (e) {
+    statusEl.textContent = `Fetch failed: ${e}`;
+  }
+}
+
+function drawHex(cx, cy, size, fill, stroke='#00000055') {
+  ctx.beginPath();
+  for (let i=0;i<6;i++) {
+    const a = Math.PI/180 * (60*i - 30);
+    const x = cx + size * Math.cos(a);
+    const y = cy + size * Math.sin(a);
+    if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = stroke;
+  ctx.stroke();
+}
+
+function draw() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  ctx.clearRect(0,0,w,h);
+  ctx.save();
+  ctx.translate(w/2 + cam.x, h/2 + cam.y);
+  const size = cam.z;
+  // 9.2: zoom aggregation - when very zoomed out, draw coarse blocks
+  const aggregate = size < 4;
+  if (aggregate) {
+    const cell = 3; // axial cell size for aggregation
+    const buckets = new Map();
+    for (const hx of hexes) {
+      const q = hx.hex.q, r = hx.hex.r;
+      const cq = Math.floor(q/cell), cr = Math.floor(r/cell);
+      const key = `${cq},${cr}`;
+      const b = buckets.get(key) || {count:0, owners:{}};
+      b.count++;
+      const o = hx.owner_player_id || 'none';
+      b.owners[o] = (b.owners[o]||0)+1;
+      if (!b.rep) b.rep = {q:cq*cell, r:cr*cell};
+      buckets.set(key,b);
+    }
+    for (const b of buckets.values()) {
+      let best='none',bestN=-1;
+      for (const [o,n] of Object.entries(b.owners)) if (n>bestN){best=o;bestN=n;}
+      const repHex = {owner_player_id: best==='none'?null:best, terrain:'land'};
+      const p = axialToPixel(b.rep.q, b.rep.r, size);
+      drawHex(p.x, p.y, size*cell*0.95, colorFor(repHex), '#00000022');
+    }
+  } else {
+    for (const hx of hexes) {
+      const p = axialToPixel(hx.hex.q, hx.hex.r, size);
+      // viewport culling
+      if (p.x < -w/2-cam.x-size || p.x > w/2-cam.x+size || p.y < -h/2-cam.y-size || p.y > h/2-cam.y+size) continue;
+      drawHex(p.x, p.y, size*0.95, colorFor(hx));
+      if (size >= 10) {
+        const troops = (hx.occupants||[]).reduce((a,o)=>a+ (o.count||0),0);
+        if (troops>0) {
+          ctx.fillStyle = '#fff'; ctx.font = `${Math.max(8,size*0.45)}px sans-serif`; ctx.textAlign='center'; ctx.textBaseline='middle';
+          ctx.fillText(String(troops), p.x, p.y);
+        }
+        if (hx.capital_player_id) {
+          ctx.strokeStyle = '#ffd700'; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(p.x,p.y,size*0.35,0,Math.PI*2); ctx.stroke();
+        }
+      }
+    }
+  }
+  ctx.restore();
+}
+
+canvas.addEventListener('mousedown', e => { drag = {x:e.clientX,y:e.clientY,cam:{...cam}}; canvas.classList.add('drag'); });
+window.addEventListener('mouseup', () => { drag=null; canvas.classList.remove('drag'); });
+window.addEventListener('mousemove', e => { if(!drag) return; cam.x = drag.cam.x + (e.clientX-drag.x); cam.y = drag.cam.y + (e.clientY-drag.y); draw(); });
+canvas.addEventListener('wheel', e => { e.preventDefault(); const factor = e.deltaY < 0 ? 1.1 : 0.9; cam.z = Math.max(1.5, Math.min(40, cam.z * factor)); draw(); }, {passive:false});
+
+function startPolling() {
+  if (timer) clearInterval(timer);
+  fetchWindow();
+  timer = setInterval(fetchWindow, 30000);
+}
+
+const LS_KEY = 'mw-war-room';
+function loadSaved() {
+  try {
+    const s = JSON.parse(localStorage.getItem(LS_KEY) || '{}');
+    if (s.matchId) { document.getElementById('matchId').value = s.matchId; matchId = s.matchId; }
+    if (s.token) { document.getElementById('token').value = s.token; token = s.token; }
+  } catch {}
+}
+function saveSaved() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify({ matchId, token })); } catch {}
+}
+loadSaved();
+
+document.getElementById('start').onclick = () => {
+  matchId = document.getElementById('matchId').value.trim();
+  token = document.getElementById('token').value.trim();
+  if (!matchId || !token) { statusEl.textContent = 'match_id and spectator token required'; return; }
+  saveSaved();
+  startPolling();
+};
+document.getElementById('refresh').onclick = () => {
+  matchId = matchId || document.getElementById('matchId').value.trim();
+  token = token || document.getElementById('token').value.trim();
+  if (matchId && token) saveSaved();
+  fetchWindow();
+};
+resize();
+</script>
+</body>
+</html>

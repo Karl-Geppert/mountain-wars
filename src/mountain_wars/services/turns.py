@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import json
+import time as _time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
+import structlog
 from psycopg.rows import dict_row
 
+from mountain_wars import metrics
+from mountain_wars.logging import get_logger
 from mountain_wars.services import combat as combat_svc
 from mountain_wars.services.matches import ServiceError
 from mountain_wars.world.coords import AxialCoord, hex_distance, in_bounds
+
+logger = get_logger(__name__)
 
 
 def _utcnow() -> datetime:
@@ -35,7 +41,9 @@ def _load_match_turn_context(conn: psycopg.Connection, match_id: UUID) -> dict[s
         cur.execute(
             """
             SELECT match_id, state, turn_number, turn_length_seconds, started_at,
-                   window_ends_at, current_turn_seed, last_turn_seed
+                   window_ends_at, current_turn_seed, last_turn_seed,
+                   COALESCE(no_progress_turns,0) AS no_progress_turns,
+                   COALESCE(no_progress_threshold,50) AS no_progress_threshold
             FROM matches WHERE match_id = %s
             """,
             (match_id,),
@@ -246,6 +254,11 @@ def submit_actions(
                         match_id, turn_number, slot, troop_id, action_type, payload
                     )
                     VALUES (%s,%s,%s,%s,%s,%s::jsonb)
+                    ON CONFLICT (match_id, turn_number, troop_id)
+                    DO UPDATE SET
+                        action_type=EXCLUDED.action_type,
+                        payload=EXCLUDED.payload,
+                        submitted_at=NOW()
                     """,
                     (match_id, turn, slot, troop_id, action_type, json.dumps(action)),
                 )
@@ -300,6 +313,8 @@ def submit_actions(
 
     # early resolve if all players are done
     resolve_turn_if_ready(conn, match_id)
+    if accepted:
+        metrics.ACTIONS_SUBMITTED_TOTAL.labels(match_id=str(match_id)).inc(len(accepted))
     return {"turn": turn, "accepted": accepted, "rejected": rejected, "passed": bool(declare_pass)}
 
 
@@ -891,10 +906,218 @@ def _reconcile_hex_control(
             )
 
 
+def _progress_snapshot(conn: psycopg.Connection, match_id: UUID) -> dict[str, Any]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT q,r,owner_slot FROM hex_state WHERE match_id=%s ORDER BY q,r",
+            (match_id,),
+        )
+        owners = [(int(r[0]), int(r[1]), r[2]) for r in cur.fetchall()]
+        cur.execute(
+            """
+            SELECT slot, COUNT(*) FROM troops
+            WHERE match_id=%s AND alive=TRUE GROUP BY slot ORDER BY slot
+            """,
+            (match_id,),
+        )
+        troops = [(int(r[0]), int(r[1])) for r in cur.fetchall()]
+        cur.execute(
+            "SELECT slot,q,r FROM designated_capitals WHERE match_id=%s ORDER BY slot",
+            (match_id,),
+        )
+        caps = [(int(r[0]), int(r[1]), int(r[2])) for r in cur.fetchall()]
+        cur.execute(
+            """
+            SELECT slot, COALESCE(eliminated,FALSE), eliminated_by_slot
+            FROM match_players WHERE match_id=%s ORDER BY slot
+            """,
+            (match_id,),
+        )
+        elim = [(int(r[0]), bool(r[1]), r[2]) for r in cur.fetchall()]
+    return {"owners": owners, "troops": troops, "caps": caps, "elim": elim}
+
+
+def _no_progress_threshold(conn: psycopg.Connection, match_id: UUID) -> int:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT COALESCE(no_progress_threshold, 50) FROM matches WHERE match_id=%s",
+            (match_id,),
+        )
+        row = cur.fetchone()
+    return int(row[0]) if row and row[0] is not None else 50
+
+
+def _set_no_progress(conn: psycopg.Connection, match_id: UUID, value: int) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE matches SET no_progress_turns=%s, updated_at=%s WHERE match_id=%s",
+            (int(value), _utcnow(), match_id),
+        )
+
+
+def _credit_elimination(
+    conn: psycopg.Connection, match_id: UUID, eliminated_slot: int, turn: int, *, exclude: set[int] | None = None
+) -> int | None:
+    # Deterministic v1: sole other alive opponent in 2p; else opponent with most alive
+    # troops on eliminated player's capital, tiebreak by most alive troops overall, then lowest slot.
+    excluded = set(exclude or ())
+    excluded.add(eliminated_slot)
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT slot FROM match_players
+            WHERE match_id=%s AND COALESCE(eliminated,FALSE)=FALSE
+            ORDER BY slot
+            """,
+            (match_id,),
+        )
+        alive = [int(r[0]) for r in cur.fetchall() if int(r[0]) not in excluded]
+    if len(alive) == 1:
+        return alive[0]
+    if not alive:
+        return None
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT q,r FROM designated_capitals WHERE match_id=%s AND slot=%s",
+            (match_id, eliminated_slot),
+        )
+        cap = cur.fetchone()
+    cap_q, cap_r = (int(cap[0]), int(cap[1])) if cap else (None, None)
+    scores: list[tuple[int, int, int]] = []  # (-on_cap, -alive_total, slot)
+    for s in alive:
+        on_cap = 0
+        if cap_q is not None:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT COUNT(*) FROM troops
+                    WHERE match_id=%s AND slot=%s AND alive=TRUE AND q=%s AND r=%s
+                    """,
+                    (match_id, s, cap_q, cap_r),
+                )
+                on_cap = int(cur.fetchone()[0])
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) FROM troops WHERE match_id=%s AND slot=%s AND alive=TRUE",
+                (match_id, s),
+            )
+            total = int(cur.fetchone()[0])
+        scores.append((-on_cap, -total, s))
+    scores.sort()
+    return scores[0][2] if scores else None
+
+
+def _apply_no_progress_stalemate(conn: psycopg.Connection, match_id: UUID, turn: int) -> dict[str, Any] | None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT COALESCE(no_progress_turns,0), COALESCE(no_progress_threshold,50) FROM matches WHERE match_id=%s",
+            (match_id,),
+        )
+        row = cur.fetchone()
+    npt = int(row[0]) if row else 0
+    thr = int(row[1]) if row else 50
+    if npt < thr:
+        return None
+
+    # candidates: players with >=1 alive troop
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT mp.slot, COUNT(t.troop_id) AS alive
+            FROM match_players mp
+            LEFT JOIN troops t ON t.match_id=mp.match_id AND t.slot=mp.slot AND t.alive=TRUE
+            WHERE mp.match_id=%s
+            GROUP BY mp.slot
+            """,
+            (match_id,),
+        )
+        alive_counts = {int(r[0]): int(r[1]) for r in cur.fetchall()}
+    candidates = [s for s, c in alive_counts.items() if c > 0]
+    if not candidates:
+        now = _utcnow()
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE matches SET state='FINISHED', result='draw', winner_slot=NULL,
+                end_reason='no_progress_tiebreaker', finished_at=%s, updated_at=%s WHERE match_id=%s
+                """,
+                (now, now, match_id),
+            )
+        return {"winner": None, "draw": True, "end_reason": "no_progress_tiebreaker"}
+
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT slot, COALESCE(owned_hexes,0) FROM owned_hex_counters WHERE match_id=%s",
+            (match_id,),
+        )
+        owned = {int(r[0]): int(r[1]) for r in cur.fetchall()}
+        cur.execute("SELECT slot,q,r FROM designated_capitals WHERE match_id=%s", (match_id,))
+        caps = [(int(r[0]), int(r[1]), int(r[2])) for r in cur.fetchall()]
+        cur.execute(
+            """
+            SELECT eliminated_by_slot, COUNT(*) FROM match_players
+            WHERE match_id=%s AND COALESCE(eliminated,FALSE)=TRUE AND eliminated_by_slot IS NOT NULL
+            GROUP BY eliminated_by_slot
+            """,
+            (match_id,),
+        )
+        credits = {int(r[0]): int(r[1]) for r in cur.fetchall()}
+
+    def occupied_caps(slot: int) -> int:
+        n = 0
+        for _, cq, cr in caps:
+            with conn.cursor() as c2:
+                c2.execute(
+                    "SELECT 1 FROM troops WHERE match_id=%s AND slot=%s AND alive=TRUE AND q=%s AND r=%s LIMIT 1",
+                    (match_id, slot, cq, cr),
+                )
+                if c2.fetchone():
+                    n += 1
+        return n
+
+    ranked = []
+    for s in candidates:
+        ranked.append(
+            (
+                -owned.get(s, 0),
+                -alive_counts.get(s, 0),
+                -occupied_caps(s),
+                -credits.get(s, 0),
+                s,
+            )
+        )
+    ranked.sort()
+    top = ranked[0]
+    # check if uniquely best on 4 levels
+    tied = [r for r in ranked if r[:4] == top[:4]]
+    now = _utcnow()
+    if len(tied) == 1:
+        winner = top[4]
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE matches SET state='FINISHED', result='win', winner_slot=%s,
+                end_reason='no_progress_tiebreaker', finished_at=%s, updated_at=%s WHERE match_id=%s
+                """,
+                (winner, now, now, match_id),
+            )
+        return {"winner": winner, "draw": False, "end_reason": "no_progress_tiebreaker"}
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE matches SET state='FINISHED', result='draw', winner_slot=NULL,
+            end_reason='no_progress_tiebreaker', finished_at=%s, updated_at=%s WHERE match_id=%s
+            """,
+            (now, now, match_id),
+        )
+    return {"winner": None, "draw": True, "end_reason": "no_progress_tiebreaker"}
+
+
 def resolve_turn_if_ready(
     conn: psycopg.Connection, match_id: UUID, *, force_deadline: bool = False
 ) -> bool:
     """Advance turn if deadline passed or all players done. Returns True if advanced."""
+    start = _time.perf_counter()
     with conn.transaction():
         match = _load_match_turn_context(conn, match_id)
         if match["state"] != "ACTIVE":
@@ -908,6 +1131,9 @@ def resolve_turn_if_ready(
         if not due and not _all_players_done(conn, match_id, turn):
             return False
 
+        structlog.contextvars.bind_contextvars(match_id=str(match_id), turn=turn)
+        logger.info("turn.resolve.start", match_id=str(match_id), turn=turn)
+        snap_before = _progress_snapshot(conn, match_id)
         _materialize_default_intents(conn, match_id, turn)
         effects = _apply_noncombat_resolution(
             conn, match_id, turn, turn_seed=match.get("current_turn_seed")
@@ -927,6 +1153,35 @@ def resolve_turn_if_ready(
             effects["economy"] = economy
         # if match finished, do not advance to next turn window
         if economy.get("winner") is not None or economy.get("draw"):
+            _set_no_progress(conn, match_id, 0)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE matches SET end_reason=COALESCE(end_reason,'normal') WHERE match_id=%s",
+                    (match_id,),
+                )
+            if deadline is not None:
+                punctual = 1.0 if _utcnow() <= deadline + timedelta(seconds=5) else 0.0
+                metrics.TURN_RESOLUTION_PUNCTUALITY_RATIO.labels(match_id=str(match_id)).set(punctual)
+            metrics.TURN_DURATION_SECONDS.labels(match_id=str(match_id)).observe(
+                _time.perf_counter() - start
+            )
+            return True
+
+        snap_after = _progress_snapshot(conn, match_id)
+        npt = 0 if snap_after != snap_before else (int(match.get("no_progress_turns") or 0) + 1)
+        _set_no_progress(conn, match_id, npt)
+        stalemate = _apply_no_progress_stalemate(conn, match_id, turn)
+        if isinstance(effects, dict):
+            effects["no_progress_turns"] = npt
+            if stalemate:
+                effects["stalemate"] = stalemate
+        if stalemate:
+            if deadline is not None:
+                punctual = 1.0 if _utcnow() <= deadline + timedelta(seconds=5) else 0.0
+                metrics.TURN_RESOLUTION_PUNCTUALITY_RATIO.labels(match_id=str(match_id)).set(punctual)
+            metrics.TURN_DURATION_SECONDS.labels(match_id=str(match_id)).observe(
+                _time.perf_counter() - start
+            )
             return True
         with conn.cursor() as cur:
             cur.execute(
@@ -974,6 +1229,12 @@ def resolve_turn_if_ready(
                 """,
                 (current_seed, next_seed, next_turn, new_start, new_end, new_start, match_id),
             )
+        if deadline is not None:
+            punctual = 1.0 if _utcnow() <= deadline + timedelta(seconds=5) else 0.0
+            metrics.TURN_RESOLUTION_PUNCTUALITY_RATIO.labels(match_id=str(match_id)).set(punctual)
+        metrics.TURN_DURATION_SECONDS.labels(match_id=str(match_id)).observe(
+            _time.perf_counter() - start
+        )
         return True
 
 
@@ -981,6 +1242,8 @@ def maybe_auto_resolve(conn: psycopg.Connection, match_id: UUID) -> bool:
     try:
         return resolve_turn_if_ready(conn, match_id)
     except Exception:
+        logger.exception("turn.resolve.failure", match_id=str(match_id))
+        metrics.ERRORS_TOTAL.labels(match_id=str(match_id), kind="turn_resolution_failure").inc()
         return False
 
 
@@ -1062,10 +1325,7 @@ def _apply_economy_and_victory(
             )
             row = cur.fetchone()
         owned = int(row[0]) if row else 0
-        income = owned // 3
-        if income <= 0:
-            income_by_slot[slot] = 0
-            continue
+
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 "SELECT q, r FROM designated_capitals WHERE match_id=%s AND slot=%s",
@@ -1089,6 +1349,8 @@ def _apply_economy_and_victory(
         if enemy_present:
             income_by_slot[slot] = 0
             continue
+
+        income = 1 + (owned // 3)
         for i in range(1, income + 1):
             troop_id = f"t_s{slot}_inc_t{turn}_{i}"
             with conn.cursor() as cur:
@@ -1114,15 +1376,20 @@ def _apply_economy_and_victory(
         alive = int(row[0]) if row else 0
         if alive == 0:
             eliminated_now.append(slot)
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE match_players
-                    SET eliminated=TRUE, eliminated_turn=%s
-                    WHERE match_id=%s AND slot=%s
-                    """,
-                    (turn, match_id, slot),
-                )
+
+    credits: dict[int, int | None] = {}
+    for slot in eliminated_now:
+        credits[slot] = _credit_elimination(conn, match_id, slot, turn, exclude=set(eliminated_now))
+    for slot in eliminated_now:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE match_players
+                SET eliminated=TRUE, eliminated_turn=%s, eliminated_by_slot=%s
+                WHERE match_id=%s AND slot=%s
+                """,
+                (turn, credits.get(slot), match_id, slot),
+            )
 
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(

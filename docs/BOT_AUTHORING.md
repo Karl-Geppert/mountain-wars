@@ -50,8 +50,8 @@ Mountain Wars is a server-authoritative, turn-based strategy game on an axial he
 
 ## Economy, capitals, and victory (v1 Domination)
 
-- **Income:** 1 troop per 3 occupied hexes (configurable), awarded in income step (after resolution/ownership updates), spawned at current designated capital; suspended while capital enemy-held (regain by re-invade or vacate). 2-player symmetric mutual capital capture swaps designated capitals at end of step 2 with normal income after swap.
-- **Elimination:** 0 troops at end of turn **after income** (respawn possible if eligible). **Last standing wins**; **simultaneous total elimination = draw**.
+- **Income:** 1 base troop if designated capital is not enemy-held, plus 1 troop per 3 owned hexes (configurable), awarded in income step (after resolution/ownership updates), spawned at current designated capital. Total eligible: `1 + floor(owned_hexes/3)`. All income suspended while capital enemy-held (regain by re-invade or vacate). 2-player symmetric mutual capital capture swaps designated capitals at end of step 2 with normal income after swap.
+- **Elimination:** 0 troops at end of turn **after income** (respawn possible if eligible). **Last standing wins**; **simultaneous total elimination = draw**. **No-progress stalemate** (default 50 no-progress turns): tiebreak among players with >=1 alive troop by (1) owned hexes, (2) alive troops, (3) occupied designated capitals incl. eliminated players, (4) credited eliminations, (5) draw. `end_reason` indicates normal/no_progress_tiebreaker.
 - Capital capture denies income (no instant win in v1). `capital_player_id` identifies current designated capital owner on visible/god-view hexes.
 
 ## Determinism, replay, and stats
@@ -64,9 +64,27 @@ Mountain Wars is a server-authoritative, turn-based strategy game on an axial he
 - **Reference:** a reference Python bot (M8) demonstrates the full loop: fetch state → declare actions → fetch dice → submit assignments within window.
 - **Validation:** end-to-end tests must play **complete matches to completion** against another bot (exercising move/attack/defend/retreat/look, income/capture/swap/victory) and pass with the contract/integration suites. A minimal example client derived from this guide should be runnable against a local server as part of that validation (keeps instructions honest).
 
-## Implementation notes / TODOs
+## Quickstart / examples
 
-- [ ] Add concrete request/response examples aligned to `openapi.yaml` once endpoints stabilize.
-- [ ] Add minimal runnable example bot (Python) and local quickstart commands.
-- [ ] Document error handling/retry guidance for `429 rate_limit`, `invalid_action`, `bad_request`, auth failures.
-- [ ] Keep mechanics text synced with spec changes (treat specs/openapi as canonical).
+- **Minimal example client:** `examples/minimal_bot.py` (register, create/join/start, defend+pass loop, greedy dice assignment).
+- **Reference bot:** `src/mountain_wars/bot/reference.py` (`ReferenceBot`) - fetches state, declares actions, fetches dice-state, and submits index-based assignments.
+
+```bash
+# run server (separately, with DB configured)
+uvicorn mountain_wars.main:app --reload
+
+# run minimal example against local server
+python examples/minimal_bot.py --base-url http://localhost:8000
+```
+
+## Error handling / retries
+
+- `401 unauthorized` / `403 forbidden|cross_match_credential|not_creator`: check credential scope and match/player binding.
+- `400 bad_request|invalid_action|invalid_assignment`: fix payload/indices; do not resend die values.
+- `409 invalid_state|match_not_joinable|turn_window_closed|troop_already_acted`: re-fetch state and act only on current turn/window.
+- `429 rate_limit`: back off and retry within window (bot turn endpoints: 10 req/s sustained, burst 20 per match credential; spectator map window has separate limits).
+
+## Notes
+
+- Treat `openspec/changes/core-game-loop/openapi.yaml` and specs as canonical when behavior changes.
+- Keep this guide and the example client aligned with contract/integration/e2e tests.

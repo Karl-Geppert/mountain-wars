@@ -54,10 +54,10 @@ def test_http_create_join_start_state_and_actions(monkeypatch) -> None:
         match_id: UUID | None = None
         try:
             r = client.post("/bots/register", json={"name": "b1"})
-            assert r.status_code == 200
+            assert r.status_code == 201
             b1 = r.json()
             r = client.post("/bots/register", json={"name": "b2"})
-            assert r.status_code == 200
+            assert r.status_code == 201
             b2 = r.json()
 
             req = {
@@ -70,7 +70,7 @@ def test_http_create_join_start_state_and_actions(monkeypatch) -> None:
                 "starting_troops_per_player": 3,
             }
             r = client.post("/matches", json=req)
-            assert r.status_code == 200, r.text
+            assert r.status_code == 201, r.text
             m = r.json()
             match_id = UUID(m["match_id"])
 
