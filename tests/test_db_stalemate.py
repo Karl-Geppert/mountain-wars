@@ -1,5 +1,6 @@
-import pytest
 from uuid import UUID
+
+import pytest
 
 import mountain_wars.services.matches as svc
 import mountain_wars.services.turns as turn_svc
@@ -77,11 +78,18 @@ def test_no_progress_stalemate_tiebreaker(db_conn):
                 cur.execute("SELECT state FROM matches WHERE match_id=%s", (mid,))
                 if cur.fetchone()[0] != "ACTIVE":
                     break
-            turn_svc.submit_actions(db_conn, match_id=mid, slot=a1.slot, actions=[], declare_pass=True)
-            turn_svc.submit_actions(db_conn, match_id=mid, slot=a2.slot, actions=[], declare_pass=True)
+            turn_svc.submit_actions(
+                db_conn, match_id=mid, slot=a1.slot, actions=[], declare_pass=True
+            )
+            turn_svc.submit_actions(
+                db_conn, match_id=mid, slot=a2.slot, actions=[], declare_pass=True
+            )
         with db_conn.cursor() as cur:
             cur.execute(
-                "SELECT state,result,winner_slot,end_reason,no_progress_turns FROM matches WHERE match_id=%s",
+                """
+                SELECT state, result, winner_slot, end_reason, no_progress_turns
+                FROM matches WHERE match_id=%s
+                """,
                 (mid,),
             )
             state, result, winner, end_reason, npt = cur.fetchone()
@@ -99,9 +107,13 @@ def test_elimination_credit_recorded(db_conn):
     mid, a1, a2 = _new_match(db_conn, seed=92)
     try:
         with db_conn.cursor() as cur:
-            cur.execute("UPDATE troops SET alive=FALSE WHERE match_id=%s AND slot=%s", (mid, a2.slot))
             cur.execute(
-                "SELECT q,r FROM designated_capitals WHERE match_id=%s AND slot=%s", (mid, a2.slot)
+                "UPDATE troops SET alive=FALSE WHERE match_id=%s AND slot=%s",
+                (mid, a2.slot),
+            )
+            cur.execute(
+                "SELECT q,r FROM designated_capitals WHERE match_id=%s AND slot=%s",
+                (mid, a2.slot),
             )
             q, r = cur.fetchone()
             cur.execute(
@@ -119,7 +131,10 @@ def test_elimination_credit_recorded(db_conn):
         turn_svc.submit_actions(db_conn, match_id=mid, slot=a1.slot, actions=[], declare_pass=True)
         with db_conn.cursor() as cur:
             cur.execute(
-                "SELECT eliminated, eliminated_by_slot FROM match_players WHERE match_id=%s AND slot=%s",
+                """
+                SELECT eliminated, eliminated_by_slot
+                FROM match_players WHERE match_id=%s AND slot=%s
+                """,
                 (mid, a2.slot),
             )
             elim, by = cur.fetchone()

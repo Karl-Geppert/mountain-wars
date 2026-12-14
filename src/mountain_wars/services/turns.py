@@ -956,10 +956,16 @@ def _set_no_progress(conn: psycopg.Connection, match_id: UUID, value: int) -> No
 
 
 def _credit_elimination(
-    conn: psycopg.Connection, match_id: UUID, eliminated_slot: int, turn: int, *, exclude: set[int] | None = None
+    conn: psycopg.Connection,
+    match_id: UUID,
+    eliminated_slot: int,
+    turn: int,
+    *,
+    exclude: set[int] | None = None,
 ) -> int | None:
     # Deterministic v1: sole other alive opponent in 2p; else opponent with most alive
-    # troops on eliminated player's capital, tiebreak by most alive troops overall, then lowest slot.
+    # troops on eliminated player's capital, tiebreak by most alive troops overall, then
+    # lowest slot.
     excluded = set(exclude or ())
     excluded.add(eliminated_slot)
     with conn.cursor() as cur:
@@ -995,22 +1001,29 @@ def _credit_elimination(
                     """,
                     (match_id, s, cap_q, cap_r),
                 )
-                on_cap = int(cur.fetchone()[0])
+                row = cur.fetchone()
+                on_cap = int(row[0]) if row else 0
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT COUNT(*) FROM troops WHERE match_id=%s AND slot=%s AND alive=TRUE",
                 (match_id, s),
             )
-            total = int(cur.fetchone()[0])
+            row = cur.fetchone()
+            total = int(row[0]) if row else 0
         scores.append((-on_cap, -total, s))
     scores.sort()
     return scores[0][2] if scores else None
 
 
-def _apply_no_progress_stalemate(conn: psycopg.Connection, match_id: UUID, turn: int) -> dict[str, Any] | None:
+def _apply_no_progress_stalemate(
+    conn: psycopg.Connection, match_id: UUID, turn: int
+) -> dict[str, Any] | None:
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT COALESCE(no_progress_turns,0), COALESCE(no_progress_threshold,50) FROM matches WHERE match_id=%s",
+            """
+            SELECT COALESCE(no_progress_turns, 0), COALESCE(no_progress_threshold, 50)
+            FROM matches WHERE match_id=%s
+            """,
             (match_id,),
         )
         row = cur.fetchone()
@@ -1068,7 +1081,11 @@ def _apply_no_progress_stalemate(conn: psycopg.Connection, match_id: UUID, turn:
         for _, cq, cr in caps:
             with conn.cursor() as c2:
                 c2.execute(
-                    "SELECT 1 FROM troops WHERE match_id=%s AND slot=%s AND alive=TRUE AND q=%s AND r=%s LIMIT 1",
+                    """
+                    SELECT 1 FROM troops
+                    WHERE match_id=%s AND slot=%s AND alive=TRUE AND q=%s AND r=%s
+                    LIMIT 1
+                    """,
                     (match_id, slot, cq, cr),
                 )
                 if c2.fetchone():

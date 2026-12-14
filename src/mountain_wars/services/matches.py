@@ -870,23 +870,23 @@ def get_replay(conn: psycopg.Connection, match_id: UUID) -> dict[str, Any]:
     dice_by_turn: dict[int, list[dict[str, Any]]] = {}
     for d in dice_rows:
         tn = int(d["turn_number"])
-        rec: dict[str, Any] = {
+        dice_rec: dict[str, Any] = {
             "attack_id": d["attack_id"],
             "attacker_player_id": player_id_for_slot(int(d["attacker_slot"])),
             "kind": d.get("kind"),
         }
         if d.get("defender_slot") is not None:
-            rec["defender_player_id"] = player_id_for_slot(int(d["defender_slot"]))
+            dice_rec["defender_player_id"] = player_id_for_slot(int(d["defender_slot"]))
         if d.get("step_index") is not None:
-            rec["step_index"] = int(d["step_index"])
-            rec["attacker_dice"] = d.get("dice_a") or []
-            rec["defender_dice"] = d.get("dice_b") or []
-            rec["pairs_a"] = d.get("pairs_a") or []
-            rec["pairs_b"] = d.get("pairs_b") or []
-            rec["step_status"] = d.get("status")
+            dice_rec["step_index"] = int(d["step_index"])
+            dice_rec["attacker_dice"] = d.get("dice_a") or []
+            dice_rec["defender_dice"] = d.get("dice_b") or []
+            dice_rec["pairs_a"] = d.get("pairs_a") or []
+            dice_rec["pairs_b"] = d.get("pairs_b") or []
+            dice_rec["step_status"] = d.get("status")
             if d.get("outcome") is not None:
-                rec["outcome"] = d.get("outcome")
-        dice_by_turn.setdefault(tn, []).append(rec)
+                dice_rec["outcome"] = d.get("outcome")
+        dice_by_turn.setdefault(tn, []).append(dice_rec)
 
     turns: list[dict[str, Any]] = []
     for drow in deltas:

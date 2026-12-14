@@ -46,12 +46,16 @@ def test_openapi_contract(case: schemathesis.Case, monkeypatch: pytest.MonkeyPat
     with psycopg.connect(test_url, autocommit=True) as conn:
         apply_migrations(conn)
     try:
-        checks = tuple(
+        checks = [
             c
             for c in schemathesis.checks.CHECKS.get_all()
             if "unsupported" not in getattr(c, "__name__", "").lower()
             and "allow" not in getattr(c, "__name__", "").lower()
+        ]
+        case.call_and_validate(
+            app=app,
+            base_url="http://testserver",
+            checks=checks,  # type: ignore[arg-type]  # schemathesis stubs narrower than runtime
         )
-        case.call_and_validate(app=app, base_url="http://testserver", checks=checks)
     finally:
         get_settings.cache_clear()

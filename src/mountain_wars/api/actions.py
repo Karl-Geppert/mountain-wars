@@ -32,17 +32,17 @@ def submit_actions(
     authorization: str | None = Header(default=None),
     conn: psycopg.Connection = Depends(db_conn),
 ) -> dict:
-    match_id = parse_match_id(match_id)
+    mid = parse_match_id(match_id)
     token = _bearer_token(authorization)
-    action_limiter.check(f"{match_id}:{token}")
-    auth = match_svc.authenticate_match_token(conn, match_id, token)
+    action_limiter.check(f"{mid}:{token}")
+    auth = match_svc.authenticate_match_token(conn, mid, token)
     actions = payload.get("actions") or []
     if not isinstance(actions, list):
         raise ServiceError(400, "bad_request", "actions must be a list")
     declare_pass = bool(payload.get("pass", False))
     return turn_svc.submit_actions(
         conn,
-        match_id=match_id,
+        match_id=mid,
         slot=auth.slot,
         actions=actions,
         declare_pass=declare_pass,

@@ -302,7 +302,7 @@ def test_simultaneous_elimination_draw(db_conn) -> None:
                 (match_id,),
             )
             caps = cur.fetchall()
-            for i, (slot, q, r) in enumerate(caps):
+            for i, (_slot, q, r) in enumerate(caps):
                 cur.execute(
                     """
                     INSERT INTO troops (match_id, troop_id, slot, q, r, alive, spawned_turn)

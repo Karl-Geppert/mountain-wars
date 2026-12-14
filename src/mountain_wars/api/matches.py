@@ -50,8 +50,8 @@ def list_matches(
 
 @router.get("/matches/{match_id}")
 def get_match(match_id: str = Path(...), conn: psycopg.Connection = Depends(db_conn)) -> dict:
-    match_id = parse_match_id(match_id)
-    return svc.get_match(conn, match_id)
+    mid = parse_match_id(match_id)
+    return svc.get_match(conn, mid)
 
 
 @router.post("/matches/{match_id}/join")
@@ -60,12 +60,12 @@ def join_match(
     payload: dict[str, Any],
     conn: psycopg.Connection = Depends(db_conn),
 ) -> dict:
-    match_id = parse_match_id(match_id)
+    mid = parse_match_id(match_id)
     bot_id = payload.get("bot_id")
     secret = payload.get("secret")
     if not bot_id or not secret:
         raise ServiceError(401, "unauthorized", "Invalid bot credentials")
-    return svc.join_match(conn, match_id, str(bot_id), str(secret))
+    return svc.join_match(conn, mid, str(bot_id), str(secret))
 
 
 @router.post("/matches/{match_id}/start")
@@ -74,10 +74,10 @@ def start_match(
     authorization: str | None = Header(default=None),
     conn: psycopg.Connection = Depends(db_conn),
 ) -> dict:
-    match_id = parse_match_id(match_id)
+    mid = parse_match_id(match_id)
     token = _bearer_token(authorization)
-    auth = svc.authenticate_match_token(conn, match_id, token)
-    return svc.start_match(conn, match_id, auth)
+    auth = svc.authenticate_match_token(conn, mid, token)
+    return svc.start_match(conn, mid, auth)
 
 
 @router.get("/matches/{match_id}/state")
@@ -86,10 +86,10 @@ def get_state(
     authorization: str | None = Header(default=None),
     conn: psycopg.Connection = Depends(db_conn),
 ) -> dict:
-    match_id = parse_match_id(match_id)
+    mid = parse_match_id(match_id)
     token = _bearer_token(authorization)
-    auth = svc.authenticate_match_token(conn, match_id, token)
-    return svc.get_state(conn, match_id, auth)
+    auth = svc.authenticate_match_token(conn, mid, token)
+    return svc.get_state(conn, mid, auth)
 
 
 @router.get("/matches/{match_id}/spectator-token")
@@ -98,10 +98,10 @@ def get_spectator_token(
     authorization: str | None = Header(default=None),
     conn: psycopg.Connection = Depends(db_conn),
 ) -> dict:
-    match_id = parse_match_id(match_id)
+    mid = parse_match_id(match_id)
     token = _bearer_token(authorization)
-    auth = svc.authenticate_match_token(conn, match_id, token)
-    return svc.get_or_mint_spectator_token(conn, match_id, auth)
+    auth = svc.authenticate_match_token(conn, mid, token)
+    return svc.get_or_mint_spectator_token(conn, mid, auth)
 
 
 @router.post("/matches/{match_id}/spectator-token")
@@ -111,10 +111,10 @@ def rotate_spectator_token(
     authorization: str | None = Header(default=None),
     conn: psycopg.Connection = Depends(db_conn),
 ) -> dict:
-    match_id = parse_match_id(match_id)
+    mid = parse_match_id(match_id)
     token = _bearer_token(authorization)
-    auth = svc.authenticate_match_token(conn, match_id, token)
-    return svc.rotate_spectator_token(conn, match_id, auth)
+    auth = svc.authenticate_match_token(conn, mid, token)
+    return svc.rotate_spectator_token(conn, mid, auth)
 
 
 @router.get("/matches/{match_id}/map/window")
@@ -128,25 +128,25 @@ def get_map_window(
     authorization: str | None = Header(default=None),
     conn: psycopg.Connection = Depends(db_conn),
 ) -> dict:
-    match_id = parse_match_id(match_id)
+    mid = parse_match_id(match_id)
     token = _bearer_token(authorization)
-    svc.authenticate_spectator_token(conn, match_id, token)
+    svc.authenticate_spectator_token(conn, mid, token)
     client_ip = request.client.host if request.client else "unknown"
     spectator_map_limiter.check(f"{token}:{client_ip}")
     if q_min > q_max or r_min > r_max:
         raise ServiceError(400, "bad_request", "Invalid window bounds")
-    return svc.get_map_window(conn, match_id, q_min=q_min, q_max=q_max, r_min=r_min, r_max=r_max)
+    return svc.get_map_window(conn, mid, q_min=q_min, q_max=q_max, r_min=r_min, r_max=r_max)
 
 
 @router.get("/matches/{match_id}/replay")
 def get_replay(match_id: str, conn: psycopg.Connection = Depends(db_conn)) -> dict:
-    match_id = parse_match_id(match_id)
-    return svc.get_replay(conn, match_id)
+    mid = parse_match_id(match_id)
+    return svc.get_replay(conn, mid)
 
 
 @router.get("/matches/{match_id}/bots/{bot_id}/stats")
 def get_match_bot_stats(
     match_id: str, bot_id: str, conn: psycopg.Connection = Depends(db_conn)
 ) -> dict:
-    match_id = parse_match_id(match_id)
-    return svc.get_match_bot_stats(conn, match_id, bot_id)
+    mid = parse_match_id(match_id)
+    return svc.get_match_bot_stats(conn, mid, bot_id)

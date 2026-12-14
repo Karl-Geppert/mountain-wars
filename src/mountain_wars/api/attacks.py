@@ -30,16 +30,16 @@ def list_attacks(
     authorization: str | None = Header(default=None),
     conn: psycopg.Connection = Depends(db_conn),
 ) -> dict:
-    match_id = parse_match_id(match_id)
+    mid = parse_match_id(match_id)
     token = _bearer_token(authorization)
-    auth = match_svc.authenticate_match_token(conn, match_id, token)
+    auth = match_svc.authenticate_match_token(conn, mid, token)
     # ensure turn state up to date
-    match_svc.get_state(conn, match_id, auth)
+    match_svc.get_state(conn, mid, auth)
     with conn.cursor() as cur:
-        cur.execute("SELECT turn_number FROM matches WHERE match_id=%s", (match_id,))
+        cur.execute("SELECT turn_number FROM matches WHERE match_id=%s", (mid,))
         row = cur.fetchone()
     turn = int(row[0]) if row and row[0] is not None else 0
-    return combat_svc.list_attacks_for_slot(conn, match_id, turn, auth.slot)
+    return combat_svc.list_attacks_for_slot(conn, mid, turn, auth.slot)
 
 
 @router.get("/matches/{match_id}/attacks/{attack_id}/dice")
@@ -49,10 +49,10 @@ def get_attack_dice(
     authorization: str | None = Header(default=None),
     conn: psycopg.Connection = Depends(db_conn),
 ) -> dict:
-    match_id = parse_match_id(match_id)
+    mid = parse_match_id(match_id)
     token = _bearer_token(authorization)
-    auth = match_svc.authenticate_match_token(conn, match_id, token)
-    return combat_svc.get_dice_state(conn, match_id=match_id, attack_id=attack_id, slot=auth.slot)
+    auth = match_svc.authenticate_match_token(conn, mid, token)
+    return combat_svc.get_dice_state(conn, match_id=mid, attack_id=attack_id, slot=auth.slot)
 
 
 @router.put("/matches/{match_id}/attacks/{attack_id}/assignment")
@@ -63,12 +63,12 @@ def submit_attack_assignment(
     authorization: str | None = Header(default=None),
     conn: psycopg.Connection = Depends(db_conn),
 ) -> dict:
-    match_id = parse_match_id(match_id)
+    mid = parse_match_id(match_id)
     token = _bearer_token(authorization)
-    auth = match_svc.authenticate_match_token(conn, match_id, token)
+    auth = match_svc.authenticate_match_token(conn, mid, token)
     pairs = payload.get("pairs") or []
     if not isinstance(pairs, list):
         raise ServiceError(400, "bad_request", "pairs must be a list")
     return combat_svc.submit_assignment(
-        conn, match_id=match_id, attack_id=attack_id, slot=auth.slot, pairs=pairs
+        conn, match_id=mid, attack_id=attack_id, slot=auth.slot, pairs=pairs
     )
