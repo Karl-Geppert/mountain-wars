@@ -242,3 +242,35 @@ def test_look_vs_defend_preserves_authoritative_state(db_conn) -> None:
     finally:
         _cleanup_match(db_conn, match_a)
         _cleanup_match(db_conn, match_b)
+
+@pytest.mark.db
+def test_replay_deterministic_for_same_seed_and_actions(db_conn) -> None:
+    """Same seed + same scripted action transcript => identical replay and state."""
+    match_a, a1, a2 = _new_match(db_conn, seed=2024, radius=5)
+    match_b, b1, b2 = _new_match(db_conn, seed=2024, radius=5)
+    try:
+        for _turn in range(2):
+            for (mid, auth1, auth2) in ((match_a, a1, a2), (match_b, b1, b2)):
+                st = svc.get_state(db_conn, mid, auth1)
+                troop_ids = sorted(t["troop_id"] for t in st["troops"])
+                actions = [{"type": "defend", "troop_id": tid} for tid in troop_ids]
+                turn_svc.submit_actions(
+                    db_conn, match_id=mid, slot=auth1.slot, actions=actions, declare_pass=True
+                )
+                turn_svc.submit_actions(
+                    db_conn, match_id=mid, slot=auth2.slot, actions=[], declare_pass=True
+                )
+
+        rep_a = svc.get_replay(db_conn, match_a)
+        rep_b = svc.get_replay(db_conn, match_b)
+
+        # Compare deterministic replay content (ignore match_id/world_definition_ref identity).
+        for key in ("state", "result", "end_reason", "winner_player_id", "initial_seed"):
+            assert rep_a[key] == rep_b[key]
+        assert rep_a["turns"] == rep_b["turns"]
+
+        # Authoritative state also identical.
+        assert _full_window(db_conn, match_a, radius=5) == _full_window(db_conn, match_b, radius=5)
+    finally:
+        _cleanup_match(db_conn, match_a)
+        _cleanup_match(db_conn, match_b)
