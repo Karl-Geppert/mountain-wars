@@ -68,7 +68,7 @@
 
 ## 9. War-room viewer
 
-- [ ] 9.1 Implement the web viewer (canvas or SVG hex map) polling GET /map/window (>=30s, respecting rate limits) after each turn; verify a manual check shows ownership and troop updates within one turn of resolution
+- [x] 9.1 Implement the web viewer (canvas or SVG hex map) polling GET /map/window (>=30s, respecting rate limits) after each turn; verify a manual check shows ownership and troop updates within one turn of resolution
 - [x] 9.2 Implement viewport culling and zoom-level aggregation; enforce/configure max in-bounds hexes per window request (v1 default 25,000) with tiling for larger views; verify a test renders a 1M-hex map zoomed out as aggregated/tiled regions while fetching only compliant windows
 
 ## 10. Reference bot

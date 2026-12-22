@@ -37,6 +37,7 @@ let token = '';
 let hexes = [];
 let cam = { x: 0, y: 0, z: 8 };
 let drag = null;
+let matchInfo = null;
 
 function resize() {
   const dpr = window.devicePixelRatio || 1;
@@ -109,22 +110,51 @@ function tileBounds(b, maxCells) {
 
 let tileCursor = 0;
 let lastViewKey = '';
+
+async function fetchMatchInfo() {
+  if (!matchId) return;
+  try {
+    const res = await fetch(`/matches/${encodeURIComponent(matchId)}`);
+    if (res.ok) matchInfo = await res.json();
+  } catch (_) { /* non-fatal */ }
+}
+
+function statusSuffix() {
+  const parts = [];
+  if (matchInfo) {
+    if (matchInfo.state) parts.push(`state=${matchInfo.state}`);
+    if (matchInfo.turn_number !== undefined && matchInfo.turn_number !== null) parts.push(`turn=${matchInfo.turn_number}`);
+  }
+  parts.push(`${hexes.length} hexes`);
+  return parts.join(', ');
+}
+
 async function fetchWindow() {
   if (!matchId || !token) return;
+  await fetchMatchInfo();
   const b = viewBounds();
   const key = `${b.q_min},${b.q_max},${b.r_min},${b.r_max}`;
   if (key !== lastViewKey) { lastViewKey = key; tileCursor = 0; hexes = []; }
   const tiles = tileBounds(b, 25000);
   // Respect rate limit (1/30s sustained, burst 2): fetch up to 2 tiles per poll.
   const batch = tiles.slice(tileCursor, tileCursor + 2);
-  if (batch.length === 0) { statusEl.textContent = `Up to date (${hexes.length} hexes, ${tiles.length}/${tiles.length} tiles)`; return; }
+  if (batch.length === 0) {
+    statusEl.textContent = `Up to date ${new Date().toLocaleTimeString()} (${statusSuffix()}, ${tiles.length}/${tiles.length} tiles)`;
+    draw();
+    return;
+  }
   statusEl.textContent = `Fetching tiles ${tileCursor+1}-${tileCursor+batch.length}/${tiles.length}...`;
   try {
     const seen = new Set(hexes.map(h => `${h.hex.q},${h.hex.r}`));
     for (const t of batch) {
       const url = `/matches/${encodeURIComponent(matchId)}/map/window?q_min=${t.q_min}&q_max=${t.q_max}&r_min=${t.r_min}&r_max=${t.r_max}`;
       const res = await fetch(url, { headers: { 'Authorization': `Bearer ${token}` } });
-      if (!res.ok) { statusEl.textContent = `Error ${res.status}`; return; }
+      if (!res.ok) {
+        let msg = `Error ${res.status}`;
+        try { const err = await res.json(); if (err && err.error) msg += ` (${err.error})`; } catch {}
+        statusEl.textContent = msg;
+        return;
+      }
       const data = await res.json();
       for (const h of (data.hexes || [])) {
         const k = `${h.hex.q},${h.hex.r}`;
@@ -132,7 +162,7 @@ async function fetchWindow() {
       }
     }
     tileCursor += batch.length;
-    statusEl.textContent = `Updated ${new Date().toLocaleTimeString()} (${hexes.length} hexes, ${Math.min(tileCursor,tiles.length)}/${tiles.length} tiles)`;
+    statusEl.textContent = `Updated ${new Date().toLocaleTimeString()} (${statusSuffix()}, ${Math.min(tileCursor,tiles.length)}/${tiles.length} tiles)`;
     draw();
   } catch (e) {
     statusEl.textContent = `Fetch failed: ${e}`;
@@ -169,8 +199,9 @@ function draw() {
       const q = hx.hex.q, r = hx.hex.r;
       const cq = Math.floor(q/cell), cr = Math.floor(r/cell);
       const key = `${cq},${cr}`;
-      const b = buckets.get(key) || {count:0, owners:{}};
+      const b = buckets.get(key) || {count:0, owners:{}, water:0};
       b.count++;
+      if (hx.terrain === 'water') b.water++;
       const o = hx.owner_player_id || 'none';
       b.owners[o] = (b.owners[o]||0)+1;
       if (!b.rep) b.rep = {q:cq*cell, r:cr*cell};
@@ -179,7 +210,8 @@ function draw() {
     for (const b of buckets.values()) {
       let best='none',bestN=-1;
       for (const [o,n] of Object.entries(b.owners)) if (n>bestN){best=o;bestN=n;}
-      const repHex = {owner_player_id: best==='none'?null:best, terrain:'land'};
+      const terrain = b.water > b.count/2 ? 'water' : 'land';
+      const repHex = {owner_player_id: best==='none'?null:best, terrain};
       const p = axialToPixel(b.rep.q, b.rep.r, size);
       drawHex(p.x, p.y, size*cell*0.95, colorFor(repHex), '#00000022');
     }
